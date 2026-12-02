@@ -15,6 +15,7 @@ const props = defineProps({
     responsibilities: { type: Object, required: true },
     sellers: { type: Array, required: true },
     priceLists: { type: Array, required: true },
+    withholdings: { type: Array, default: () => [] },
 });
 
 const c = props.contact ?? {};
@@ -52,6 +53,7 @@ const form = useForm({
     price_list_id: c.price_list_id ?? null,
     credit_limit: c.credit_limit ?? 0,
     credit_days: c.credit_days ?? 0,
+    customer_withholdings: { Retefuente: null, ReteIVA: null, ReteICA: null, ...(c.customer_withholdings ?? {}) },
     observations: c.observations ?? '',
     active: c.active ?? true,
     people: (c.people ?? []).map((p) => ({ first_name: p.first_name, last_name: p.last_name, email: p.email, phone_indicative: p.phone_indicative, phone: p.phone, position: p.position })),
@@ -59,7 +61,14 @@ const form = useForm({
 
 const city = ref(props.cityLabel);
 if (!props.contact && !form.department_code && props.defaultMunicipality) form.department_code = props.defaultMunicipality.slice(0, 2);
-const open = ref({ contactos: !!form.people.length, vendedor: false, observaciones: !!form.observations });
+const open = ref({ contactos: !!form.people.length, vendedor: false, observaciones: !!form.observations, retenciones: Object.values(form.customer_withholdings).some(Boolean) });
+/* Retenciones que este cliente nos practica: la factura de venta las sugiere al elegirlo (si la base supera el mínimo del impuesto). */
+const WH_KINDS = [['Retefuente', 'Retención en la fuente'], ['ReteIVA', 'Retención de IVA'], ['ReteICA', 'Retención de ICA']];
+const whOptions = (type) => props.withholdings.filter((w) => w.type === type);
+const whHint = (type) => {
+    const t = props.withholdings.find((w) => w.id === form.customer_withholdings[type]);
+    return t && Number(t.base_minimum) > 0 ? 'Aplica desde una base de $' + Number(t.base_minimum).toLocaleString('es-CO') : '';
+};
 const isCompany = computed(() => form.person_type === 'juridica');
 const abroad = computed(() => form.country_code && form.country_code !== 'CO');
 const foreignId = computed(() => ['21', '22', '41', '42', '47', '50'].includes(String(form.identification_type)));
@@ -275,6 +284,18 @@ const types = [
                         <label><span class="s-line-label blue">Días de crédito</span><input v-model="form.credit_days" type="number" min="0" class="s-line" /></label>
                     </div>
                     <label class="flex items-center gap-2"><input v-model="form.active" type="checkbox" class="accent-primary" /> Tercero activo</label>
+                </div>
+            </section>
+            <section v-if="form.is_customer && withholdings.length" class="s-card px-[22px] py-[20px]">
+                <button type="button" class="s-section-title flex items-center gap-3" @click="open.retenciones = !open.retenciones">
+                    <Icon :icon="open.retenciones ? 'chevron-down' : 'chevron-right'" class="text-[12px] text-primary" /> Retenciones que nos practica
+                </button>
+                <div v-if="open.retenciones" class="mt-4 grid grid-cols-3 gap-5">
+                    <label v-for="[type, label] in WH_KINDS" :key="type"><span class="s-line-label blue">{{ label }}</span>
+                        <select v-model="form.customer_withholdings[type]" class="s-line"><option :value="null">No le retiene</option><option v-for="t in whOptions(type)" :key="t.id" :value="t.id">{{ t.name }}</option></select>
+                        <span v-if="whHint(type)" class="text-[10px] text-[#777]">{{ whHint(type) }}</span>
+                    </label>
+                    <p class="col-span-3 text-[11px] text-[#777]">Al facturarle, la factura de venta sugiere estas retenciones; se pueden cambiar en cada factura.</p>
                 </div>
             </section>
             <section class="s-card px-[22px] py-[20px]">

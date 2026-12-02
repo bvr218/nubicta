@@ -54,7 +54,7 @@ class DocumentFormController extends Controller
     public const FORMS = [
         'ventas/facturas/crear' => [
             'page' => 'Trade', 'perm' => 'ventas.crear', 'title' => 'Nueva factura de venta / Ingresos', 'doc' => 'FV', 'party' => 'cliente',
-            'seller' => true, 'payments' => true, 'retentions' => ['ReteICA'], 'buttons' => ['Guardar', 'Enviar'], 'logo' => true, 'dian_banner' => true,
+            'seller' => true, 'payments' => true, 'retentions' => ['ReteIVA', 'ReteICA'], 'buttons' => ['Guardar', 'Enviar'], 'logo' => true, 'dian_banner' => true,
         ],
         'ventas/notas-credito/crear' => [
             'page' => 'Trade', 'perm' => 'ventas.crear', 'title' => 'Nueva nota crédito', 'doc' => 'NC', 'party' => 'cliente', 'related' => 'ventas',
@@ -254,7 +254,7 @@ class DocumentFormController extends Controller
             'docTypes' => isset($form['doc']) ? $this->docTypes($form['doc'], (bool) ($form['purchase'] ?? false)) : [],
             'paymentMethods' => $this->paymentMethods($form),
             'charges' => Tax::query()->where('active', true)->whereNotIn('type', Tax::WITHHOLDINGS)->orderBy('code')->orderBy('id')->get(['id', 'name', 'type', 'percentage', 'fixed_value']),
-            'withholdings' => Tax::query()->where('active', true)->whereIn('type', Tax::WITHHOLDINGS)->orderBy('code')->orderBy('id')->get(['id', 'name', 'type', 'percentage']),
+            'withholdings' => Tax::query()->where('active', true)->whereIn('type', Tax::WITHHOLDINGS)->orderBy('code')->orderBy('id')->get(['id', 'name', 'type', 'percentage', 'base_minimum']),
             'sellers' => Seller::query()->where('active', true)->orderBy('name')->get(['id', 'name']),
             'defaultSeller' => $this->sellerOfUser(),
             'costCenters' => CostCenter::query()->where('active', true)->orderBy('code')->get(['id', 'code', 'name']),

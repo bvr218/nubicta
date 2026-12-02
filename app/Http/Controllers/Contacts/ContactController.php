@@ -9,6 +9,7 @@ use App\Models\Contact;
 use App\Models\Municipality;
 use App\Models\PriceList;
 use App\Models\Seller;
+use App\Models\Tax;
 use App\Support\ColombianNit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -22,6 +23,9 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 class ContactController extends Controller
 {
     private const TITLES = ['cliente' => 'Clientes', 'proveedor' => 'Proveedores', 'empleado' => 'Empleados', 'otro' => 'Otros'];
+
+    /** Retenciones que un cliente le practica a la empresa y que la factura de venta sugiere al elegirlo. */
+    public const CUSTOMER_WITHHOLDINGS = ['Retefuente', 'ReteIVA', 'ReteICA'];
 
     public function index(Request $request): Response
     {
@@ -193,6 +197,8 @@ class ContactController extends Controller
             'defaultMunicipality' => $contact ? null : auth()->user()?->company?->municipality_code,
             'sellers' => Seller::where('active', true)->orderBy('name')->get(['id', 'name']),
             'priceLists' => PriceList::where('active', true)->orderBy('position')->get(['id', 'name']),
+            'withholdings' => Tax::where('active', true)->whereIn('type', self::CUSTOMER_WITHHOLDINGS)->orderBy('type')->orderBy('name')
+                ->get(['id', 'name', 'type', 'percentage', 'base_minimum']),
         ]);
     }
 
@@ -233,6 +239,9 @@ class ContactController extends Controller
             'price_list_id' => ['nullable', Rule::exists('price_lists', 'id')->where('company_id', $companyId)],
             'credit_limit' => ['nullable', 'numeric', 'min:0'],
             'credit_days' => ['nullable', 'integer', 'min:0', 'max:999'],
+            'customer_withholdings' => ['nullable', 'array:'.implode(',', self::CUSTOMER_WITHHOLDINGS)],
+            ...collect(self::CUSTOMER_WITHHOLDINGS)->mapWithKeys(fn ($type) => ["customer_withholdings.$type" => ['nullable',
+                Rule::exists('taxes', 'id')->where('company_id', $companyId)->where('type', $type)]])->all(),
             'observations' => ['nullable', 'string', 'max:2000'],
             'active' => ['boolean'],
             'people' => ['array'],
@@ -266,6 +275,10 @@ class ContactController extends Controller
         $attrs['branch_office'] = (int) ($data['branch_office'] ?? 0);
         $attrs['credit_limit'] = $data['credit_limit'] ?? 0;
         $attrs['credit_days'] = $data['credit_days'] ?? 0;
+        if (array_key_exists('customer_withholdings', $data)) {
+            $wh = array_filter((array) $data['customer_withholdings']);
+            $attrs['customer_withholdings'] = $wh ? array_map('intval', $wh) : null;
+        }
         $attrs['country_code'] = strtoupper((string) ($data['country_code'] ?? 'CO'));
         if ($attrs['country_code'] === 'CO') {
             $attrs['foreign_city'] = null;
