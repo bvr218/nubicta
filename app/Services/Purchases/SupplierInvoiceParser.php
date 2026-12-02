@@ -77,13 +77,43 @@ class SupplierInvoiceParser
                 'subtotal' => (float) $lv('cbc:LineExtensionAmount'),
                 'tax_percent' => (float) $lv('cac:TaxTotal/cac:TaxSubtotal/cac:TaxCategory/cbc:Percent'),
                 'tax' => (float) $lv('cac:TaxTotal/cbc:TaxAmount'),
+                // 01 IVA, 04 INC (impoconsumo)...: el comprador no descuenta el INC, lo lleva al costo o gasto.
+                'tax_scheme' => $lv('cac:TaxTotal/cac:TaxSubtotal/cac:TaxCategory/cac:TaxScheme/cbc:ID'),
+            ];
+        }
+
+        // Retenciones que el emisor informa en el documento (ReteRenta 06, ReteIVA 05, ReteICA 07).
+        $withholdings = [];
+        foreach ($this->x($doc, '/*/cac:WithholdingTaxTotal/cac:TaxSubtotal') as $sub) {
+            $sub->registerXPathNamespace('cbc', self::NS['cbc']);
+            $sub->registerXPathNamespace('cac', self::NS['cac']);
+            $sv = fn (string $p) => trim((string) ($sub->xpath($p)[0] ?? ''));
+            $withholdings[] = [
+                'scheme' => $sv('cac:TaxCategory/cac:TaxScheme/cbc:ID'),
+                'name' => $sv('cac:TaxCategory/cac:TaxScheme/cbc:Name'),
+                'percent' => (float) $sv('cac:TaxCategory/cbc:Percent'),
+                'base' => (float) $sv('cbc:TaxableAmount'),
+                'amount' => (float) $sv('cbc:TaxAmount'),
+            ];
+        }
+
+        // Cargos del documento (p. ej. propina en un documento equivalente POS); suman al total pero no a la base.
+        $charges = [];
+        foreach ($this->x($doc, '/*/cac:AllowanceCharge') as $ac) {
+            $ac->registerXPathNamespace('cbc', self::NS['cbc']);
+            if (strtolower(trim((string) ($ac->xpath('cbc:ChargeIndicator')[0] ?? ''))) !== 'true') {
+                continue;
+            }
+            $charges[] = [
+                'reason' => trim((string) ($ac->xpath('cbc:AllowanceChargeReason')[0] ?? '')),
+                'amount' => (float) ($ac->xpath('cbc:Amount')[0] ?? 0),
             ];
         }
 
         $contact = $nit !== '' ? Contact::query()->where('identification', $nit)->first(['id', 'name', 'identification']) : null;
 
         return [
-            'kind' => [
+            'kind' => $typeCode === '20' && $doc->getName() === 'Invoice' ? 'Documento equivalente POS' : [
                 'FC' => 'Factura electrónica', 'DS' => 'Documento soporte', 'NC' => 'Nota crédito',
                 'NA' => 'Nota ajuste documento soporte', 'ND' => 'Nota débito',
             ][$documentClass] ?? ['Invoice' => 'Factura electrónica', 'CreditNote' => 'Nota crédito', 'DebitNote' => 'Nota débito'][$doc->getName()],
@@ -110,15 +140,15 @@ class SupplierInvoiceParser
                 'contact_id' => $contact?->id,
                 'exists' => (bool) $contact,
             ],
-            'customer' => [
-                'nit' => $v('/*/cac:AccountingCustomerParty/cac:Party/cac:PartyTaxScheme/cbc:CompanyID'),
-                'name' => $v('/*/cac:AccountingCustomerParty/cac:Party/cac:PartyTaxScheme/cbc:RegistrationName'),
-            ],
+            'customer' => $this->party($doc, '/*/cac:AccountingCustomerParty/cac:Party'),
             'lines' => $lines,
+            'withholdings' => $withholdings,
+            'charges' => $charges,
             'totals' => [
                 'subtotal' => (float) $v('/*/cac:LegalMonetaryTotal/cbc:LineExtensionAmount'),
                 'tax' => (float) $v('/*/cac:LegalMonetaryTotal/cbc:TaxInclusiveAmount') - (float) $v('/*/cac:LegalMonetaryTotal/cbc:TaxExclusiveAmount'),
                 'discount' => (float) $v('/*/cac:LegalMonetaryTotal/cbc:AllowanceTotalAmount'),
+                'charges' => (float) $v('/*/cac:LegalMonetaryTotal/cbc:ChargeTotalAmount'),
                 'total' => (float) $v('/*/cac:LegalMonetaryTotal/cbc:PayableAmount'),
             ],
         ];
@@ -129,6 +159,8 @@ class SupplierInvoiceParser
         return match ([$root, $typeCode]) {
             ['Invoice', '01'] => 'FC',
             ['Invoice', '05'] => 'DS',
+            // Documento equivalente electrónico POS (tiquete de máquina registradora): soporta la compra como una factura.
+            ['Invoice', '20'] => 'FC',
             ['CreditNote', '91'] => 'NC',
             ['CreditNote', '95'] => 'NA',
             ['DebitNote', '92'] => 'ND',
@@ -149,6 +181,26 @@ class SupplierInvoiceParser
         }
 
         return $doc;
+    }
+
+    /** Datos del adquiriente con la misma forma que los del proveedor (sin contact_id). */
+    private function party(SimpleXMLElement $doc, string $p): array
+    {
+        $v = fn (string $path) => trim((string) ($this->x($doc, $path)[0] ?? ''));
+        $company = $this->x($doc, "$p/cac:PartyTaxScheme/cbc:CompanyID")[0] ?? $this->x($doc, "$p/cac:PartyLegalEntity/cbc:CompanyID")[0] ?? null;
+
+        return [
+            'nit' => trim((string) $company),
+            'dv' => $company ? (string) ($company['schemeID'] ?? '') : '',
+            'id_type' => $company ? (string) ($company['schemeName'] ?? '31') : '31',
+            'person_type' => $v("$p/../cbc:AdditionalAccountID") === '2' ? 'natural' : 'juridica',
+            'name' => $v("$p/cac:PartyTaxScheme/cbc:RegistrationName") ?: ($v("$p/cac:PartyLegalEntity/cbc:RegistrationName") ?: $v("$p/cac:PartyName/cbc:Name")),
+            'email' => $v("$p/cac:Contact/cbc:ElectronicMail"),
+            'phone' => $v("$p/cac:Contact/cbc:Telephone"),
+            'address' => $v("$p/cac:PhysicalLocation/cac:Address/cac:AddressLine/cbc:Line") ?: $v("$p/cac:PartyTaxScheme/cac:RegistrationAddress/cac:AddressLine/cbc:Line"),
+            'municipality_code' => $v("$p/cac:PhysicalLocation/cac:Address/cbc:ID") ?: $v("$p/cac:PartyTaxScheme/cac:RegistrationAddress/cbc:ID"),
+            'vat' => $v("$p/cac:PartyTaxScheme/cac:TaxScheme/cbc:ID") === '01',
+        ];
     }
 
     private function x(SimpleXMLElement $doc, string $path): array
