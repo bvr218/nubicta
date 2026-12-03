@@ -82,7 +82,7 @@ const toggle = (n) => (open.value = open.value === n ? 0 : n);
         </section>
     </div>
 
-    <div class="fixed bottom-0 left-[92px] right-0 z-20 flex h-[54px] items-center border-t border-[#dfe3e7] bg-white px-[24px]">
+    <div class="fixed bottom-0 left-0 md:left-[92px] right-0 z-20 flex h-[54px] items-center border-t border-[#dfe3e7] bg-white px-[24px]">
         <Link href="/configuracion" class="font-semibold text-primary">Cancelar</Link>
         <button type="button" class="s-btn s-btn-primary ml-auto" :disabled="!preview || !!errors || confirm.processing" @click="confirm.post(`${base}/confirmar`)">Finalizar</button>
     </div>

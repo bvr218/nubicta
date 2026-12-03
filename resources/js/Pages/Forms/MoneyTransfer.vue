@@ -23,10 +23,10 @@ const submit = () => doc.transform((d) => ({ ...d, attachment: attachment.value 
             <Link :href="f.back" class="doc-btn doc-btn-blue inline-flex items-center opacity-70">Cancelar</Link>
         </div>
 
-        <div class="mt-[24px] grid grid-cols-2 gap-x-[40px] px-[110px]">
+        <div class="mt-[24px] grid grid-cols-1 md:grid-cols-2 gap-x-[40px] gap-y-[10px] md:px-[110px]">
             <div class="grid grid-cols-[60px_1fr] items-center gap-[12px]"><span class="text-right text-[#888]">Tercero</span>
                 <DocSearch v-model="doc.contact_id" v-model:label="doc.contact_label" url="/api/buscar/terceros" placeholder="" class="w-[115px]" input-class="doc-input req" /></div>
-            <div class="grid grid-cols-[150px_1fr] items-center gap-[12px]"><span class="text-right text-[#888]">Fecha elaboración</span><input v-model="doc.date" type="date" class="doc-input req w-[125px]" /></div>
+            <div class="lbl-grid grid grid-cols-[110px_1fr] md:grid-cols-[150px_1fr] items-center gap-[12px]"><span class="text-right text-[#888]">Fecha elaboración</span><input v-model="doc.date" type="date" class="doc-input req w-[125px]" /></div>
         </div>
 
         <table class="doc-grid mt-[34px] w-full [&_th]:bg-[#f4f6f8] [&_th]:text-center">

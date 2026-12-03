@@ -125,9 +125,9 @@ function submit(after = 'guardar') {
                 <h1 class="doc-title text-[24px]">{{ f.title }}</h1>
                 <a href="/ayuda#contabilidad" target="_blank" class="rounded-[2px] border border-[#ccc] bg-white px-[8px] py-[1px] text-[10px] text-primary hover:underline">Ver tutoriales <Icon icon="caret-down" /></a>
             </div>
-            <div class="mt-[8px] grid grid-cols-2 gap-x-[40px] gap-y-[12px] text-[#777]">
+            <div class="mt-[8px] grid grid-cols-1 md:grid-cols-2 gap-x-[40px] gap-y-[12px] text-[#777]">
                 <div class="grid grid-cols-[125px_1fr] items-center"><span>Tipo de comprobante</span>
-                    <select v-model="doc.document_type" class="doc-input req w-[218px] text-[#333]" :class="{ 'is-invalid': doc.errors.document_type }"><option v-for="t in docTypes" :key="t.id" :value="t.id">{{ t.label.replace(/^CC - (\w+) - /, 'CC-$1 - ') }}</option></select>
+                    <select v-model="doc.document_type" class="doc-input req w-full max-w-[218px] text-[#333]" :class="{ 'is-invalid': doc.errors.document_type }"><option v-for="t in docTypes" :key="t.id" :value="t.id">{{ t.label.replace(/^CC - (\w+) - /, 'CC-$1 - ') }}</option></select>
                 </div>
                 <div class="grid grid-cols-[125px_1fr] items-center"><span>Consecutivo</span><span class="text-[#333]">{{ currentType?.consecutive }} (Numeración Automática)</span></div>
                 <div class="grid grid-cols-[125px_1fr] items-center"><span>Fecha de elaboración</span><input v-model="doc.date" type="date" class="doc-input req w-[115px] text-[#333]" /></div>
@@ -231,7 +231,7 @@ function submit(after = 'guardar') {
             </div>
             <div v-if="detail.mode === 'cruzar'" class="mt-[22px]">
                 <p class="font-bold">Saldos</p>
-                <DocSearch v-model="detail.document_id" v-model:label="detail.document_label" :options="pending" :columns="[['label', 'Documento'], ['due', 'Vencimiento'], ['balance', 'Saldo']]" display="label" class="mt-[4px] w-[360px]" />
+                <DocSearch v-model="detail.document_id" v-model:label="detail.document_label" :options="pending" :columns="[['label', 'Documento'], ['due', 'Vencimiento'], ['balance', 'Saldo']]" display="label" class="mt-[4px] w-full max-w-[360px]" />
             </div>
             <div v-else class="mt-[22px] grid grid-cols-[200px_1fr_80px_150px] gap-x-[16px]">
                 <label class="block"><span class="font-bold">Prefijo</span><select v-model="detail.prefix" class="doc-input mt-[4px]"><option v-for="[k, l] in PREFIXES" :key="k" :value="k">{{ l }}</option></select></label>

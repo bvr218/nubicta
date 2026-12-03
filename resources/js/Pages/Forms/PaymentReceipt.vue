@@ -120,13 +120,13 @@ function submit() {
             </div>
         </div>
 
-        <div class="mt-[8px] grid grid-cols-[1fr_1fr] gap-x-[40px]">
+        <div class="mt-[8px] grid grid-cols-1 gap-x-[40px] gap-y-[10px] md:grid-cols-2">
             <div class="space-y-[10px]">
-                <div class="grid grid-cols-[110px_1fr] items-center gap-[8px]">
+                <div class="lbl-grid grid grid-cols-[110px_1fr] items-center gap-[8px]">
                     <span class="text-right">Tipo</span>
                     <select v-model="doc.document_type" class="doc-input req"><option v-for="t in docTypes" :key="t.id" :value="t.id">{{ t.label.replace(/ - /g, '-') }}</option></select>
                 </div>
-                <div class="grid grid-cols-[110px_1fr] items-start gap-[8px]">
+                <div class="lbl-grid grid grid-cols-[110px_1fr] items-start gap-[8px]">
                     <span class="pt-[4px] text-right">Proveedores/otros</span>
                     <div>
                         <DocSearch v-model="doc.contact_id" v-model:label="doc.contact_label" url="/api/buscar/terceros" :columns="CONTACT_COLUMNS" display="name" create-url="/terceros/crear?tipo=proveedor"
@@ -134,14 +134,14 @@ function submit() {
                         <p v-if="doc.errors.contact_id" class="text-[10px] text-danger">{{ doc.errors.contact_id }}</p>
                     </div>
                 </div>
-                <div class="grid grid-cols-[110px_1fr] items-start gap-[8px]">
+                <div class="lbl-grid grid grid-cols-[110px_1fr] items-start gap-[8px]">
                     <span class="pt-[4px] text-right">Realizar un</span>
                     <div class="flex items-start gap-[22px]">
                         <select v-model="doc.mode" class="doc-input flex-1"><option value=""></option><option v-for="(l, k) in MODES" :key="k" :value="k">{{ l }}</option></select>
                         <p v-if="doc.contact_id" class="shrink-0 text-right leading-[1.35]">Saldo a la fecha COP<br />{{ money(balance) }}</p>
                     </div>
                 </div>
-                <div class="grid grid-cols-[110px_1fr] items-center gap-[8px]">
+                <div class="lbl-grid grid grid-cols-[110px_1fr] items-center gap-[8px]">
                     <span class="text-right">De donde sale el dinero</span>
                     <div>
                         <DocSearch v-model="doc.payment_method_id" v-model:label="doc.method_label" :options="methods" :columns="METHOD_COLUMNS" display="name"
@@ -151,8 +151,8 @@ function submit() {
                 </div>
             </div>
             <div class="space-y-[10px]">
-                <div class="grid grid-cols-[110px_1fr] items-center gap-[8px]"><span class="text-right">Número</span><span>Numeración Automática</span></div>
-                <div class="grid grid-cols-[110px_1fr] items-center gap-[8px]"><span class="text-right">Fecha de elaboración</span><input v-model="doc.date" type="date" class="doc-input req w-[150px]" /></div>
+                <div class="lbl-grid grid grid-cols-[110px_1fr] items-center gap-[8px]"><span class="text-right">Número</span><span>Numeración Automática</span></div>
+                <div class="lbl-grid grid grid-cols-[110px_1fr] items-center gap-[8px]"><span class="text-right">Fecha de elaboración</span><input v-model="doc.date" type="date" class="doc-input req w-[150px]" /></div>
             </div>
         </div>
 

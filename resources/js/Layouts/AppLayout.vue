@@ -16,7 +16,7 @@ onBeforeUnmount(router.on('navigate', () => (mobileMenu.value = false)));
         <SideMenu :items="nav.sidebar" :mobile-open="mobileMenu" @close="mobileMenu = false" />
         <div class="md:pl-[92px]">
             <TopBar :create-menu="nav.create" :config-menu="nav.config ?? {}" @toggle-menu="mobileMenu = !mobileMenu" />
-            <main class="px-3 pb-10 md:px-[22px]">
+            <main class="px-3 pb-28 md:px-[22px] md:pb-10">
                 <slot />
             </main>
         </div>

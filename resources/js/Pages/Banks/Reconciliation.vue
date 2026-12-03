@@ -84,7 +84,7 @@ const submitUpload = () => upload.post('/bancos/conciliacion/importar', { forceF
         </div>
     </section>
 
-    <div v-if="s" class="mt-[14px] grid gap-[14px] xl:grid-cols-2">
+    <div v-if="s" class="mt-[14px] grid gap-[14px] xl:grid-cols-2 [&>*]:min-w-0">
         <section class="s-card">
             <div class="flex items-center justify-between px-4 pt-3">
                 <h3 class="text-[13px] font-bold">En el extracto y no en libros ({{ s.bank_only.length }})</h3>

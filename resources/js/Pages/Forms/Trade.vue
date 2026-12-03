@@ -411,7 +411,7 @@ async function submit(action) {
 
     <form :class="f.classic ? 'classic-doc' : 'doc-sheet'" @submit.prevent="submit('Guardar')">
         <div :class="f.classic ? 'px-[14px] pt-[8px]' : 'doc-body'">
-            <div class="flex items-center gap-[12px]">
+            <div class="flex flex-wrap items-center gap-[12px]">
                 <h1 class="doc-title">{{ f.title }}</h1>
                 <label v-if="mandateDoc" class="flex items-center gap-[6px] text-[12px]"><input v-model="doc.mandate" type="checkbox" /> Facturar por mandato</label>
                 <a v-if="f.logo || (!f.purchase && f.doc === 'NC')" href="/ayuda#ventas" target="_blank" class="rounded-[2px] border border-[#ccc] px-[8px] py-[1px] text-[10px] text-primary hover:underline">Ver tutoriales</a>
@@ -428,7 +428,7 @@ async function submit(action) {
             <Link v-if="f.import_xml" href="/compras/importar-xml" class="mt-[18px] inline-block text-[11px] font-semibold text-primary underline"><Icon icon="file-lines" /> Importar compra o gasto desde XML o ZIP</Link>
 
             <!-- Encabezado -->
-            <div class="mt-[30px] grid grid-cols-2 gap-x-[60px] gap-y-[10px]">
+            <div class="mt-[30px] grid grid-cols-1 gap-x-[60px] gap-y-[10px] md:grid-cols-2">
                 <div class="flex flex-col gap-[10px]">
                     <div v-if="f.related" class="grid grid-cols-[76px_1fr] items-start gap-[8px]">
                         <span class="doc-label">{{ f.related_label }}</span>
@@ -518,7 +518,7 @@ async function submit(action) {
                 <div class="space-y-[10px]">
                     <div class="grid grid-cols-[76px_1fr] items-start gap-[8px]" :class="{ 'mt-[35px]': f.related, 'mt-[34px]': f.classic }">
                         <span class="doc-label">Número <Icon icon="circle-info" class="text-[9px] text-primary" /></span>
-                        <div class="flex items-start justify-between gap-[8px]">
+                        <div class="flex flex-wrap items-start justify-between gap-x-[8px] gap-y-[2px]">
                             <input v-if="editNumber || (f.purchase && !currentType)" v-model="doc.number" class="doc-input" :placeholder="currentType ? String(currentType.consecutive) : ''" />
                             <input v-else-if="f.classic" class="doc-input" placeholder="Numeración automática" disabled />
                             <span v-else-if="f.number_text" class="text-[11.5px]">{{ f.number_text }}</span>
@@ -573,21 +573,21 @@ async function submit(action) {
                 </div>
             </div>
 
-            <div v-if="doc.mandate" class="mt-[18px] grid grid-cols-2 gap-x-[24px] gap-y-[8px] rounded-[2px] border border-[#d7e3ea] bg-[#f7fbfd] p-[12px] text-[11.5px]">
-                <p class="col-span-2 text-[12px] font-semibold">Mandante</p>
+            <div v-if="doc.mandate" class="mt-[18px] grid grid-cols-1 gap-x-[24px] gap-y-[8px] rounded-[2px] sm:grid-cols-2 border border-[#d7e3ea] bg-[#f7fbfd] p-[12px] text-[11.5px]">
+                <p class="text-[12px] font-semibold sm:col-span-2">Mandante</p>
                 <DocSearch v-model="doc.principal.contact_id" v-model:label="doc.principal.label" url="/api/buscar/terceros" :columns="CONTACT_COLUMNS" placeholder="Elegir un tercero" @pick="pickPrincipal" />
                 <input v-model="doc.principal.identificacion" class="doc-input" placeholder="NIT" />
                 <input v-model="doc.principal.nombre" class="doc-input" placeholder="Nombre" />
                 <input v-model="doc.principal.ciudad" class="doc-input" placeholder="Ciudad" />
                 <input v-model="doc.principal.regimen" class="doc-input" placeholder="Régimen" />
                 <input v-model="doc.principal.correo" class="doc-input" placeholder="Correo" />
-                <input v-model="doc.principal.direccion" class="doc-input col-span-2" placeholder="Dirección" />
+                <input v-model="doc.principal.direccion" class="doc-input sm:col-span-2" placeholder="Dirección" />
                 <input v-model="doc.principal.logo_url" class="doc-input" placeholder="Logo (URL, solo PDF)" />
                 <input v-model="doc.principal.telefono" class="doc-input" placeholder="Teléfono (solo PDF)" />
                 <input v-model="doc.principal.whatsapp" class="doc-input" placeholder="WhatsApp (solo PDF)" />
                 <input v-model="doc.principal.sitio" class="doc-input" placeholder="Sitio (solo PDF)" />
-                <textarea v-model="doc.principal.atencion" rows="2" class="doc-input col-span-2 h-auto py-[4px]" placeholder="Atención al cliente (solo PDF)" />
-                <textarea v-model="doc.principal.cuentas" rows="2" class="doc-input col-span-2 h-auto py-[4px]" placeholder="Cuentas, una por línea: Banco; tipo; número" />
+                <textarea v-model="doc.principal.atencion" rows="2" class="doc-input h-auto py-[4px] sm:col-span-2" placeholder="Atención al cliente (solo PDF)" />
+                <textarea v-model="doc.principal.cuentas" rows="2" class="doc-input h-auto py-[4px] sm:col-span-2" placeholder="Cuentas, una por línea: Banco; tipo; número" />
             </div>
 
             <div v-if="f.header_text" class="mt-[18px]">
@@ -596,8 +596,8 @@ async function submit(action) {
             </div>
 
             <!-- Items -->
-            <div class="mt-[24px] overflow-x-auto">
-                <table class="doc-grid w-full min-w-[700px]">
+            <div class="mt-[24px] md:overflow-x-auto">
+                <table class="doc-grid doc-cards w-full md:min-w-[700px]">
                     <thead>
                         <tr>
                             <th class="w-[14px]">#</th>
@@ -622,46 +622,46 @@ async function submit(action) {
                         <template v-for="(row, idx) in doc.items" :key="idx">
                             <!-- Linea terminada: se muestra como texto hasta que se vuelve a hacer clic. -->
                             <tr v-if="sale && (row.item_id || row.free) && editing !== idx" class="cursor-pointer text-[11.5px]" :class="shortOf(row) ? 'bg-[#fdecec] hover:bg-[#fbdcdc]' : 'hover:bg-[#fafafa]'" @click="editing = idx">
-                                <td class="py-[6px] text-[11px]">{{ idx + 1 }}</td>
-                                <td v-if="doc.mandate">{{ row.role === 'mandante' ? 'ISP' : 'Empresa' }}</td>
-                                <td v-if="f.item_type">{{ row.type }}</td>
-                                <td>{{ row.free ? 'Línea libre' : row.label }}</td>
-                                <td>{{ row.description }}</td>
-                                <td class="text-right" :class="shortOf(row) && 'font-bold text-[#b26a00]'" :title="shortOf(row) ? `Producto sin saldo. Disponible: ${money(row.stock)}` : null">
+                                <td class="dc-idx py-[6px] text-[11px]">{{ idx + 1 }}</td>
+                                <td v-if="doc.mandate" data-label="De">{{ row.role === 'mandante' ? 'ISP' : 'Empresa' }}</td>
+                                <td v-if="f.item_type" data-label="Tipo">{{ row.type }}</td>
+                                <td class="dc-wide" data-label="Producto">{{ row.free ? 'Línea libre' : row.label }}</td>
+                                <td class="dc-wide" data-label="Descripción">{{ row.description }}</td>
+                                <td data-label="Cantidad" class="text-right" :class="shortOf(row) && 'font-bold text-[#b26a00]'" :title="shortOf(row) ? `Producto sin saldo. Disponible: ${money(row.stock)}` : null">
                                     {{ money(row.quantity) }}
                                     <div v-if="shortOf(row)" class="whitespace-nowrap text-[10px] font-normal">Sin saldo (disp. {{ money(row.stock) }})</div>
                                 </td>
-                                <td class="text-right">{{ money(taxIncluded ? Number(row.price) / (1 + rateOf(lineCalc(row).charge)) : row.price) }}</td>
-                                <td class="text-right">{{ money(row.discount) }}</td>
-                                <td>{{ [taxLabel(row), taxById(row.withholding_id, withholdings)?.name].filter((x) => x && x !== '0').join(', ') }}</td>
-                                <td class="text-right">{{ money(lineCalc(row).base + lineCalc(row).tax) }}</td>
-                                <td class="text-center"><button type="button" class="text-[12px] text-[#e57373]" title="Eliminar" @click.stop="removeItem(idx)"><Icon icon="trash-can" /></button></td>
+                                <td data-label="Valor unitario" class="text-right">{{ money(taxIncluded ? Number(row.price) / (1 + rateOf(lineCalc(row).charge)) : row.price) }}</td>
+                                <td data-label="Descuento" class="text-right">{{ money(row.discount) }}</td>
+                                <td data-label="Impuestos">{{ [taxLabel(row), taxById(row.withholding_id, withholdings)?.name].filter((x) => x && x !== '0').join(', ') }}</td>
+                                <td data-label="Valor total" class="text-right font-semibold">{{ money(lineCalc(row).base + lineCalc(row).tax) }}</td>
+                                <td class="dc-del text-center"><button type="button" class="text-[12px] text-[#e57373]" title="Eliminar" @click.stop="removeItem(idx)"><Icon icon="trash-can" /></button></td>
                             </tr>
                             <tr v-else data-edit-row @focusin="editing = idx">
-                                <td class="pt-[6px] text-[11px]">{{ idx + 1 }}</td>
-                                <td v-if="doc.mandate">
+                                <td class="dc-idx pt-[6px] text-[11px]">{{ idx + 1 }}</td>
+                                <td v-if="doc.mandate" data-label="De">
                                     <select v-model="row.role" class="doc-input px-[2px]">
                                         <option value="mandante">ISP</option>
                                         <option value="mandatario">Empresa</option>
                                     </select>
                                 </td>
-                                <td v-if="f.item_type">
+                                <td v-if="f.item_type" data-label="Tipo">
                                     <select v-model="row.type" class="doc-input px-[2px]" @change="row.item_id = null; row.label = ''">
                                         <option v-for="(label, t) in itemTypes" :key="t" :value="t">{{ label }}</option>
                                     </select>
                                 </td>
-                                <td>
+                                <td class="dc-wide" data-label="Producto">
                                     <span v-if="row.free" class="text-[11px] text-[#666]">Línea libre</span>
                                     <DocSearch v-else v-model="row.item_id" v-model:label="row.label" :url="ITEM_URL[row.type]" :placeholder="sale && idx > 0 && !row.item_id ? 'Agregar otro ítem' : 'Buscar'"
                                         :columns="sale && row.type === 'Producto' ? PRODUCT_COLUMNS : null" :create-url="sale && row.type === 'Producto' ? '/productos/crear' : ''"
                                         :display="sale && row.type === 'Producto' ? 'code' : 'label'" @pick="(i) => pickItem(row, idx, i)" />
                                 </td>
-                                <td><textarea v-model="row.description" rows="1" class="doc-input h-[25px] resize-y py-[3px]" :readonly="!f.purchase && !row.item_id && !row.free" /></td>
-                                <td>
+                                <td class="dc-wide" data-label="Descripción"><textarea v-model="row.description" rows="1" class="doc-input h-[25px] resize-y py-[3px]" :readonly="!f.purchase && !row.item_id && !row.free" /></td>
+                                <td data-label="Cantidad">
                                     <NumInput v-model="row.quantity" :class="{ 'is-invalid': shortOf(row) }" :title="shortOf(row) ? `Producto sin saldo. Disponible: ${money(row.stock)}` : null" />
                                     <p v-if="shortOf(row)" class="whitespace-nowrap text-[10px] text-[#b26a00]">Sin saldo (disp. {{ money(row.stock) }})</p>
                                 </td>
-                                <td>
+                                <td data-label="Valor unitario">
                                     <div class="relative flex">
                                         <NumInput v-model="row.price" :class="{ req: f.purchase }" @update:model-value="row.list_price = null" @change="typedPrice(row)" />
                                         <button v-if="sale && priceOptions(row).length > 1" type="button" class="w-[14px] border border-l-0 border-[#ccc] text-[8px]" title="Listas de precios" @click="priceMenu = priceMenu === idx ? null : idx"><Icon icon="chevron-down" /></button>
@@ -670,26 +670,26 @@ async function submit(action) {
                                         </ul>
                                     </div>
                                 </td>
-                                <td><NumInput v-model="row.discount" /></td>
+                                <td :data-label="f.purchase ? 'Descuento' : '% Desc.'"><NumInput v-model="row.discount" /></td>
                                 <template v-if="f.item_taxes">
-                                    <td>
+                                    <td data-label="Impuesto cargo">
                                         <select v-model="row.tax_id" class="doc-input px-[1px]" :disabled="row.tax_code === 'ZZ'" @change="retax(row, row.tax_id)"><option :value="null"></option><option v-for="t in itemCharges" :key="t.id" :value="t.id">{{ t.name }}</option></select>
                                         <label v-if="mandateDoc" class="mt-[2px] flex items-center gap-[2px] text-[10px]"><input type="checkbox" :checked="row.tax_code === 'ZZ'" @change="setZz(row, $event.target.checked)" /> No aplica (ZZ)</label>
                                     </td>
-                                    <td v-if="f.classic"><input :value="money(lineCalc(row).base + lineCalc(row).tax)" readonly class="doc-input doc-num bg-[#f2f2f2]" /></td>
-                                    <td><select v-model="row.withholding_id" class="doc-input px-[1px]"><option :value="null"></option><option v-for="t in itemWithholdings" :key="t.id" :value="t.id">{{ t.name }}</option></select></td>
+                                    <td v-if="f.classic" data-label="Vr. + cargos"><input :value="money(lineCalc(row).base + lineCalc(row).tax)" readonly class="doc-input doc-num bg-[#f2f2f2]" /></td>
+                                    <td data-label="Impuesto retención"><select v-model="row.withholding_id" class="doc-input px-[1px]"><option :value="null"></option><option v-for="t in itemWithholdings" :key="t.id" :value="t.id">{{ t.name }}</option></select></td>
                                 </template>
-                                <td v-else>
+                                <td v-else data-label="Impuestos">
                                     <div class="flex items-center gap-[4px]">
                                         <input :value="taxLabel(row)" readonly class="doc-input bg-[#f2f2f2]" />
                                         <button type="button" class="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border border-[#555] text-[10px] text-[#555]" title="Impuestos" @click="openTaxes(row)"><Icon icon="plus" /></button>
                                         <label v-if="mandateDoc" class="flex items-center gap-[2px] text-[10px]"><input type="checkbox" :checked="row.tax_code === 'ZZ'" @change="setZz(row, $event.target.checked)" /> ZZ</label>
                                     </div>
                                 </td>
-                                <td><input :value="row.item_id || row.free || !sale ? money(sale ? lineCalc(row).base + lineCalc(row).tax : lineCalc(row).base) : ''" readonly class="doc-input doc-num" /></td>
-                                <td v-if="f.classic" class="pt-[3px] text-center"><button v-if="idx === doc.items.length - 1" type="button" class="h-[18px] w-[18px] border border-[#999] bg-[#f4f4f4] text-[9px]" title="Agregar línea" @click="doc.items.push(blankItem())"><Icon icon="plus" /></button>
+                                <td data-label="Valor total"><input :value="row.item_id || row.free || !sale ? money(sale ? lineCalc(row).base + lineCalc(row).tax : lineCalc(row).base) : ''" readonly class="doc-input doc-num" /></td>
+                                <td v-if="f.classic" class="dc-del pt-[3px] text-center"><button v-if="idx === doc.items.length - 1" type="button" class="h-[18px] w-[18px] border border-[#999] bg-[#f4f4f4] text-[9px]" title="Agregar línea" @click="doc.items.push(blankItem())"><Icon icon="plus" /></button>
                                     <button v-else type="button" class="text-[12px] text-[#e57373]" title="Eliminar" @click="removeItem(idx)"><Icon icon="trash-can" /></button></td>
-                                <td v-else class="pt-[5px] text-center"><button type="button" class="text-[12px] text-[#e57373]" title="Eliminar" @click="removeItem(idx)"><Icon icon="trash-can" /></button></td>
+                                <td v-else class="dc-del pt-[5px] text-center"><button type="button" class="text-[12px] text-[#e57373]" title="Eliminar" @click="removeItem(idx)"><Icon icon="trash-can" /></button></td>
                             </tr>
                         </template>
                     </tbody>
@@ -705,24 +705,24 @@ async function submit(action) {
             </div>
 
             <!-- Formas de pago y totales -->
-            <div class="mt-[30px] grid grid-cols-[minmax(0,1fr)_230px] gap-[30px] border-t border-[#e5e5e5] pt-[12px]">
+            <div class="mt-[30px] grid grid-cols-1 gap-[18px] border-t md:grid-cols-[minmax(0,1fr)_230px] md:gap-[30px] border-[#e5e5e5] pt-[12px]">
                 <div class="min-w-0">
                     <template v-if="f.payments">
                         <p class="doc-section border-b border-[#ccc] pb-[10px]">Formas de pago</p>
-                        <div v-if="f.doc === 'FV'" class="flex items-center gap-[14px] border-b border-[#ccc] py-[6px] text-[11.5px]">
+                        <div v-if="f.doc === 'FV'" class="flex flex-wrap items-center gap-x-[14px] gap-y-[4px] border-b border-[#ccc] py-[6px] text-[11.5px]">
                             <label class="flex items-center gap-[4px]"><input type="radio" :checked="doc.payment_form !== 'contado'" @change="doc.payment_form = ''" /> Formas de pago</label>
                             <label class="flex items-center gap-[4px]"><input type="radio" :checked="doc.payment_form === 'contado'" @change="doc.payment_form = 'contado'; doc.credit = false" /> Contado, ya pagado</label>
                         </div>
-                        <div v-if="f.credit_toggle" class="flex items-center gap-[14px] border-b border-[#ccc] py-[6px] text-[11.5px]">
+                        <div v-if="f.credit_toggle" class="flex flex-wrap items-center gap-x-[14px] gap-y-[4px] border-b border-[#ccc] py-[6px] text-[11.5px]">
                             Método de pago:
                             <label class="flex items-center gap-[4px]"><input v-model="doc.credit" type="radio" :value="false" /> Contado</label>
                             <label class="flex items-center gap-[4px]"><input v-model="doc.credit" type="radio" :value="true" @change="doc.due_date ||= addDays(doc.date, 30)" /> Crédito</label>
                             <label v-if="doc.credit" class="ml-auto flex items-center gap-[6px]">Vence <input v-model="doc.due_date" type="date" class="doc-input w-[130px]" /></label>
                         </div>
-                        <div v-for="(p, idx) in (doc.payment_form === 'contado' || (f.credit_toggle && doc.credit) ? [] : doc.payments)" :key="idx" class="flex items-end justify-between gap-[10px] py-[8px]">
-                            <div class="flex items-end gap-[10px]">
+                        <div v-for="(p, idx) in (doc.payment_form === 'contado' || (f.credit_toggle && doc.credit) ? [] : doc.payments)" :key="idx" class="flex flex-wrap items-end justify-between gap-[10px] py-[8px]">
+                            <div class="flex flex-wrap items-end gap-[10px]">
                                 <DocSearch v-model="p.method_id" v-model:label="p.label" :options="paymentMethods" :columns="PAYMENT_COLUMNS" create-url="/configuracion/formas-pago/crear"
-                                    placeholder="Selecciona forma de pago" class="w-[140px]" @pick="(m) => pickPayment(p, m)" />
+                                    placeholder="Selecciona forma de pago" class="w-[210px] sm:w-[140px]" @pick="(m) => pickPayment(p, m)" />
                                 <template v-if="methodById(p.method_id)?.credit">
                                     <select v-model="p.range" class="doc-input w-[52px] px-[2px]" @change="p.due_date = addDays(doc.date, p.range)">
                                         <option v-for="[v, l] in RANGES" :key="v" :value="v">{{ l }}</option>
@@ -733,7 +733,7 @@ async function submit(action) {
                                     </label>
                                 </template>
                             </div>
-                            <div class="flex items-center gap-[30px]">
+                            <div class="flex items-center gap-[16px] md:gap-[30px]">
                                 <NumInput v-model="p.value" class="w-[78px]" />
                                 <button type="button" class="text-[12px] text-[#e57373]" @click="doc.payments.length > 1 ? doc.payments.splice(idx, 1) : (doc.payments[0] = blankPayment())"><Icon icon="trash-can" /></button>
                             </div>
@@ -757,7 +757,7 @@ async function submit(action) {
                 </dl>
             </div>
 
-            <div v-if="f.payments" class="mt-[24px] grid grid-cols-2 gap-[40px] text-[17px] font-bold text-[#333]">
+            <div v-if="f.payments" class="mt-[24px] grid grid-cols-1 gap-[10px] text-[15px] font-bold md:grid-cols-2 md:gap-[40px] md:text-[17px] text-[#333]">
                 <div>
                     <p class="flex items-center justify-end gap-[16px]">Total formas de pagos: <span>{{ money(totals.paid) }}</span>
                         <Icon :icon="totals.paid === totals.net ? 'circle-check' : 'circle-xmark'" :class="totals.paid === totals.net ? 'text-ok' : 'text-danger'" /></p>
