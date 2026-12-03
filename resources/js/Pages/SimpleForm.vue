@@ -122,7 +122,7 @@ async function confirmSubmit(b) {
             <table class="s-table mt-2 w-full">
                 <thead><tr><th v-for="(c, j) in preview.columns" :key="j" :class="preview.money?.includes(j) && 'text-right'">{{ c }}</th></tr></thead>
                 <tbody>
-                    <tr v-for="(r, i) in preview.rows" :key="i">
+                    <tr v-for="(r, i) in preview.rows" :key="i" :class="preview.warn?.includes(i) && 'bg-[#fdecec] text-[#b3261e]'">
                         <td v-for="(v, j) in r" :key="j" :class="preview.money?.includes(j) && 'text-right'">{{ preview.money?.includes(j) ? money(v) : v }}</td>
                     </tr>
                 </tbody>

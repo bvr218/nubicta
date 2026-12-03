@@ -242,6 +242,18 @@ Route::middleware('auth')->group(function () {
             Route::post('/presupuesto/{budget}/eliminar', [$b, 'destroy'])->whereNumber('budget');
         });
 
+        $cc = \App\Http\Controllers\Accounting\ComplianceController::class;
+        Route::get('/cumplimiento', [$cc, 'index']);
+        Route::middleware('can:contabilidad.editar')->group(function () use ($cc) {
+            Route::post('/cumplimiento/generar', [$cc, 'generate']);
+            Route::post('/cumplimiento', [$cc, 'store']);
+            Route::put('/cumplimiento/{id}', [$cc, 'update'])->whereNumber('id');
+            Route::delete('/cumplimiento/{id}', [$cc, 'destroy'])->whereNumber('id');
+        });
+        $fr = \App\Http\Controllers\Accounting\FinanceReportController::class;
+        Route::get('/margen-productos', [$fr, 'margins']);
+        Route::get('/flujo-caja', [$fr, 'cashFlow']);
+
         $pc = \App\Http\Controllers\Accounting\ProcessesController::class;
         Route::get('/comprobantes-favoritos', [$pc, 'favorites']);
         Route::get('/medios-magneticos', [$pc, 'exogenous']);

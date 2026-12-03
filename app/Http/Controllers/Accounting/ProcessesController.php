@@ -592,7 +592,7 @@ class ProcessesController extends Controller
             'initial' => ['anio' => $year, 'formato' => $format],
             'preview' => $request->has('formato') ? [
                 'title' => ExogenousReport::FORMATS[$format]." ({$year})", 'text' => count($rows).' registros'.(count($rows) > 300 ? '; se muestran los primeros 300, descarga el Excel para verlos todos.' : '.'),
-                'columns' => $head, 'rows' => array_slice($rows, 0, 300), 'money' => array_values(array_filter(array_keys($head), fn ($i) => $i >= ($format === '1005' || $format === '1006' ? 12 : 13))),
+                'columns' => $head, 'rows' => array_slice($rows, 0, 300), 'money' => array_values(array_filter(array_keys($head), fn ($i) => $i >= (in_array($format, ['1005', '1006', '1010'], true) ? 12 : 13))),
             ] : null,
         ]);
     }

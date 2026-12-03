@@ -25,6 +25,7 @@ return [
         ['title' => 'Organización', 'column' => 0, 'items' => [
             $item('Perfil de la organización', '/configuracion/empresa'),
             $item('Logo para impresión de comprobantes', '/configuracion/empresa?seccion=logo'),
+            $item('Cumplimiento tributario: vencimientos, alertas y acuses RADIAN', '/configuracion/ajustes/cumplimiento'),
             $item('Contrato de servicio', '/configuracion/ajustes/contrato'),
         ]],
         ['title' => 'Usuarios', 'column' => 0, 'items' => [
