@@ -140,10 +140,32 @@ function addDays(date, days) {
     return d.toISOString().slice(0, 10);
 }
 
+/* Retenciones que el cliente nos practica (ficha del tercero): en la factura de venta se sugieren al elegirlo y se aplican
+   solo si la base del documento alcanza el mínimo del impuesto. Se recalculan al cruzar ese mínimo o al agregar líneas. */
+const contactWh = ref(null);
+const WH_KINDS = ['Retefuente', 'ReteIVA', 'ReteICA'];
+const whSubtotal = computed(() => doc.items.reduce((a, i) => a + lineCalc(i).base, 0));
+const whApplies = (type) => {
+    const t = taxById(contactWh.value?.[type], props.withholdings);
+    return t && whSubtotal.value >= Number(t.base_minimum || 0) ? t.id : null;
+};
+function applyContactWh() {
+    if (!contactWh.value) return;
+    const rf = whApplies('Retefuente');
+    doc.items.forEach((i) => { if (i.item_id || i.label) i.withholding_id = rf; });
+    ['ReteIVA', 'ReteICA'].forEach((k) => { if (k in doc.summary_retentions) doc.summary_retentions[k] = whApplies(k); });
+}
+watch(() => (contactWh.value ? [...WH_KINDS.map(whApplies), doc.items.filter((i) => i.item_id || i.label).length].join() : ''), applyContactWh);
+
 /* al elegir el cliente se llenan el contacto y el vendedor asignado. */
 function pickContact(c, keep = false) {
     people.value = c?.people ?? [];
     if (keep) return;
+    if (sale && f.doc === 'FV') {
+        // sin retenciones en la ficha, la factura se comporta como antes (no toca lo que el usuario haya elegido)
+        contactWh.value = c && Object.values(c.customer_withholdings ?? {}).some(Boolean) ? { ...c.customer_withholdings } : null;
+        applyContactWh();
+    }
     doc.person_id = people.value[0]?.id ?? null;
     const seller = props.sellers.find((s) => s.id === (c?.seller_id ?? props.defaultSeller));
     if (c && seller) {

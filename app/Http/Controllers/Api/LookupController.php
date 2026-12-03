@@ -23,7 +23,7 @@ class LookupController extends Controller
     public function contacts(Request $request): JsonResponse
     {
         $fields = ['id', 'name', 'identification', 'dv', 'branch_office', 'seller_id', 'collector_id', 'price_list_id', 'credit_days', 'credit_limit',
-            'email', 'address', 'phone', 'mobile', 'person_type', 'vat_responsible', 'fiscal_responsibilities', 'municipality_code'];
+            'email', 'address', 'phone', 'mobile', 'person_type', 'vat_responsible', 'fiscal_responsibilities', 'municipality_code', 'customer_withholdings'];
 
         return response()->json(
             Contact::query()
@@ -37,6 +37,7 @@ class LookupController extends Controller
                     'phone' => $c->mobile ?: $c->phone,
                     'vat_responsible' => (bool) $c->vat_responsible,
                     'responsibilities' => array_values((array) $c->fiscal_responsibilities),
+                    'customer_withholdings' => (object) array_map('intval', array_filter((array) $c->customer_withholdings)),
                     'label' => "{$c->identification} - {$c->name}",
                     'branch' => (string) ($c->branch_office ?? 0),
                     'people' => $c->people->sortBy(fn ($p) => [mb_strtoupper(trim("{$p->first_name} {$p->last_name}")) === mb_strtoupper(trim($c->name)) ? 0 : 1, $p->is_payer ? 0 : 1])

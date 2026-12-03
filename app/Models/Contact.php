@@ -28,6 +28,7 @@ class Contact extends Model
         return [
             'is_customer' => 'boolean', 'is_supplier' => 'boolean', 'is_employee' => 'boolean', 'is_other' => 'boolean',
             'vat_responsible' => 'boolean', 'fiscal_responsibilities' => 'array', 'active' => 'boolean',
+            'customer_withholdings' => 'array',
             'credit_limit' => 'decimal:2',
         ];
     }
