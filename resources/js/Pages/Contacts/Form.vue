@@ -128,7 +128,7 @@ const types = [
     <form class="mt-[14px] flex flex-col gap-[18px]" @submit.prevent="submit">
         <section class="s-card px-[22px] pb-[30px] pt-[20px]">
             <h2 class="s-section-title">Tipo de tercero</h2>
-            <div class="mt-1 grid grid-cols-3 gap-6">
+            <div class="mt-1 grid grid-cols-1 gap-6 md:grid-cols-3">
                 <label v-for="t in types" :key="t.key" class="block cursor-pointer">
                     <span class="flex items-center gap-1 text-primary"><input v-model="form[t.key]" type="checkbox" class="accent-primary" /> {{ t.label }}</span>
                     <span class="mt-1 block text-[11px] text-muted">{{ t.text }}</span>
@@ -139,10 +139,10 @@ const types = [
             </label>
         </section>
 
-        <div class="grid grid-cols-2 gap-[14px]">
+        <div class="grid grid-cols-1 gap-[14px] md:grid-cols-2">
             <section class="s-card px-[22px] py-[20px]">
                 <h2 class="s-section-title"><span class="text-danger">*</span> &nbsp;Datos básicos</h2>
-                <div class="mt-3 grid grid-cols-2 gap-x-8">
+                <div class="mt-3 grid grid-cols-1 gap-x-8 sm:grid-cols-2">
                     <div class="flex flex-col gap-5 border-r border-line pr-6">
                         <label><span class="s-line-label blue">Tipo</span>
                             <select v-model="form.person_type" class="s-line" @change="onPersonType">
@@ -203,7 +203,7 @@ const types = [
 
             <section class="s-card px-[22px] py-[20px]">
                 <h2 class="s-section-title">Datos para facturación y envío <Icon icon="circle-question" class="text-[13px] text-primary" /></h2>
-                <div class="mt-3 grid grid-cols-[1fr_230px] gap-x-6">
+                <div class="mt-3 grid grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-[1fr_230px]">
                     <div class="flex flex-col gap-5 border-r border-line pr-6">
                         <input v-model="form.billing_first_name" class="s-line" placeholder="Nombres del contacto" />
                         <input v-model="form.billing_last_name" class="s-line" placeholder="Apellidos del contacto" />
@@ -242,7 +242,7 @@ const types = [
                 <Icon :icon="open.contactos ? 'chevron-down' : 'chevron-right'" class="text-[12px] text-primary" /> Contactos
             </button>
             <div v-if="open.contactos" class="mt-4">
-                <div v-for="(p, i) in form.people" :key="i" class="mb-4 grid grid-cols-[1fr_1fr_1.4fr_70px_1fr_1fr_30px] items-end gap-3">
+                <div v-for="(p, i) in form.people" :key="i" class="mb-4 grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1.4fr_70px_1fr_1fr_30px]">
                     <input v-model="p.first_name" class="s-line" placeholder="* Nombres" :class="{ 'is-invalid': form.errors[`people.${i}.first_name`] }" />
                     <input v-model="p.last_name" class="s-line" placeholder="Apellidos" />
                     <input v-model="p.email" class="s-line" placeholder="Correo electrónico" />
@@ -255,12 +255,12 @@ const types = [
             </div>
         </section>
 
-        <div class="grid grid-cols-2 gap-[14px]">
+        <div class="grid grid-cols-1 gap-[14px] md:grid-cols-2">
             <section class="s-card px-[22px] py-[20px]">
                 <button type="button" class="s-section-title flex items-center gap-3" @click="open.vendedor = !open.vendedor">
                     <Icon :icon="open.vendedor ? 'chevron-down' : 'chevron-right'" class="text-[12px] text-primary" /> Vendedor y cobrador
                 </button>
-                <div v-if="open.vendedor" class="mt-4 grid grid-cols-2 gap-5">
+                <div v-if="open.vendedor" class="mt-4 grid grid-cols-1 gap-5 sm:grid-cols-2">
                     <label><span class="s-line-label blue">Vendedor</span>
                         <select v-model="form.seller_id" class="s-line"><option :value="null">Sin asignar</option><option v-for="s in sellers" :key="s.id" :value="s.id">{{ s.name }}</option></select>
                     </label>

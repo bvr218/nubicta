@@ -312,7 +312,7 @@ const fmtDate = (d) => (d ? `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5
         </div>
     </form>
 
-    <div v-if="style === 'panel'" class="fixed bottom-0 left-[92px] right-0 z-20 flex h-[54px] items-center gap-3 border-t border-[#dfe3e7] bg-white px-[24px]">
+    <div v-if="style === 'panel'" class="fixed bottom-0 left-0 md:left-[92px] right-0 z-20 flex h-[54px] items-center gap-3 border-t border-[#dfe3e7] bg-white px-[24px]">
         <Link :href="listUrl" class="text-primary">Volver</Link>
         <button v-if="canDuplicate" type="button" class="s-btn s-btn-outline ml-auto" @click="duplicate">Duplicar</button>
         <button type="button" class="s-btn s-btn-primary" :class="{ 'ml-auto': !canDuplicate }" :disabled="form.processing" @click="submit">Guardar</button>

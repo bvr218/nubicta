@@ -44,7 +44,7 @@ const submit = () => doc.transform((d) => ({ ...d, attachment: attachment.value,
             </div>
         </div>
 
-        <div class="mt-[4px] grid grid-cols-2 gap-x-[60px] gap-y-[8px] text-[#777]">
+        <div class="mt-[4px] grid grid-cols-1 md:grid-cols-2 gap-x-[60px] gap-y-[8px] text-[#777]">
             <div class="grid grid-cols-[110px_1fr] items-center gap-[8px]"><span class="text-right">Tipo</span><select v-model="doc.document_type" class="doc-input text-[#333]"><option v-for="t in docTypes" :key="t.id" :value="t.id">{{ t.label.replace(/^NE - (\w+) - /, 'NE-$1 - ') }}</option></select></div>
             <div class="grid grid-cols-[110px_1fr] items-center gap-[8px]"><span class="text-right">Número</span><span class="text-[#333]">{{ currentType?.consecutive }} (Numeración Automática)</span></div>
             <div class="grid grid-cols-[110px_1fr] items-center gap-[8px]"><span class="text-right">Fecha de elaboración</span><input v-model="doc.date" type="date" class="doc-input req w-[115px] text-[#333]" /></div>
@@ -80,7 +80,7 @@ const submit = () => doc.transform((d) => ({ ...d, attachment: attachment.value,
         <p v-if="doc.errors.items" class="mt-[4px] text-[11px] text-danger">{{ doc.errors.items }}</p>
 
         <div class="mt-[8px] flex items-start justify-between">
-            <div class="w-[462px]">
+            <div class="w-full max-w-[462px]">
                 <textarea v-model="doc.observations" rows="2" class="doc-input h-auto py-[4px]" placeholder="Observaciones" />
                 <label class="mt-[4px] flex cursor-pointer items-center gap-[14px] px-[8px] text-[11px]">Adjuntar archivo <Icon icon="paperclip" /><input type="file" class="hidden" @change="attachment = $event.target.files[0] ?? null" /><span class="text-muted">{{ attachment?.name }}</span></label>
             </div>

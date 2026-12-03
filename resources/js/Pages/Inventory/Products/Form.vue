@@ -217,7 +217,7 @@ const isProduct = computed(() => form.type === 'Product');
         </section>
     </form>
 
-    <div class="fixed bottom-0 left-[92px] right-0 z-20 flex h-[52px] items-center gap-3 border-t border-line bg-white px-[24px]">
+    <div class="fixed bottom-0 left-0 md:left-[92px] right-0 z-20 flex h-[52px] items-center gap-3 border-t border-line bg-white px-[24px]">
         <Link :href="back" class="text-primary">Cancelar</Link>
         <Link v-if="product && product.stock_control" :href="`/productos/${product.id}/kardex`" class="s-btn s-btn-outline ml-auto">Ver kardex</Link>
         <button type="button" class="s-btn s-btn-primary w-[110px]" :class="{ 'ml-auto': !(product && product.stock_control) }" :disabled="form.processing" @click="submit">Guardar</button>

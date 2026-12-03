@@ -68,7 +68,7 @@ const submit = (action) => {
                 <Link href="/inventario/conteos/crear" class="text-[#62b82d] underline">Conteo físico</Link></p>
             <p v-if="f.kind === 'conteo'" class="mt-[4px] text-[11px]"><b>Ten en cuenta:</b> Este documento solo solicita cantidades. Los valores serán calculados al momento de ejecutar el proceso de costeo al final del mes</p>
 
-            <div class="mt-[30px] grid grid-cols-2 gap-x-[40px]">
+            <div class="mt-[30px] grid grid-cols-1 md:grid-cols-2 gap-x-[40px]">
                 <div class="grid grid-cols-[66px_1fr] items-start gap-[12px] pl-[14px]">
                     <span class="doc-label">Fecha de elaboración</span>
                     <input v-model="doc.date" type="date" class="doc-input req w-[115px]" />

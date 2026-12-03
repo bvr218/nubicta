@@ -266,4 +266,9 @@ function submit() {
 .s-form-rows { padding: 8px 0 14px; }
 .s-row { display: flex; align-items: center; gap: 0; padding: 4px 14px; }
 .s-row > span:first-child { width: 296px; flex-shrink: 0; padding-right: 14px; color: #36393d; }
+@media (max-width: 767px) {
+    .s-row { flex-direction: column; align-items: stretch; gap: 4px; padding: 6px 12px; }
+    .s-row > span:first-child { width: auto; padding-right: 0; font-weight: 600; }
+    .s-row :deep([class*='w-[390px]']), .s-row [class*='w-[390px]'] { width: 100% !important; }
+}
 </style>

@@ -13,7 +13,7 @@ const money = (v) => Number(v).toLocaleString('en-US', { minimumFractionDigits: 
     <LedgerFilters url="/contabilidad/balance-prueba" :filters="filters" :sellers="sellers" :fields="['cuentas', 'fechas', 'tercero', 'vendedor']">
         <template #default="{ f }">
             <div class="flex items-center gap-[10px]">
-                <span class="w-[130px] text-right">Nivel</span>
+                <span class="w-full md:w-[130px] md:text-right">Nivel</span>
                 <select v-model="f.nivel" class="s-input w-[160px]">
                     <option v-for="(n, k) in levels" :key="k" :value="k">{{ n }}</option>
                 </select>

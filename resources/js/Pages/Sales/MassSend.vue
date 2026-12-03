@@ -101,12 +101,12 @@ async function enviar() {
                 <button class="h-[34px] rounded-[3px] bg-[#6abf40] px-[8px] text-[13px] text-white">Buscar</button>
                 <button type="button" class="h-[34px] rounded-[3px] bg-primary px-[8px] text-[13px] text-white" @click="limpiar">Limpiar filtro</button>
             </div>
-            <div class="mt-[18px] grid grid-cols-2 gap-x-[40px]">
+            <div class="mt-[18px] grid grid-cols-1 gap-x-[40px] gap-y-[10px] md:grid-cols-2">
                 <div class="space-y-[22px]">
-                    <label class="grid grid-cols-[150px_300px] items-center"><span class="text-right pr-[8px]">Clientes</span>
+                    <label class="lbl-grid grid grid-cols-[150px_300px] items-center"><span class="text-right pr-[8px]">Clientes</span>
                         <span class="relative"><input v-model="f.q" class="h-[26px] w-full border border-[#ccc] bg-white px-[4px]" placeholder="Buscar" /><Icon icon="magnifying-glass" class="absolute right-[6px] top-[6px] text-ink" /></span>
                     </label>
-                    <div class="grid grid-cols-[150px_150px] items-start"><span class="pt-[4px] text-right pr-[8px]">Comprobante</span>
+                    <div class="lbl-grid grid grid-cols-[150px_150px] items-start"><span class="pt-[4px] text-right pr-[8px]">Comprobante</span>
                         <div class="space-y-[2px]" @click.stop>
                             <div class="relative">
                                 <button type="button" class="flex h-[20px] w-full items-center justify-between border border-[#aaa] bg-white px-[4px] text-left" @click="open = open === 'cl' ? null : 'cl'">
@@ -130,8 +130,8 @@ async function enviar() {
                     </div>
                 </div>
                 <div class="space-y-[12px]">
-                    <div class="grid grid-cols-[130px_1fr] items-start"><span class="pt-[4px] text-right pr-[8px]">Fecha de elaboración</span>
-                        <div class="grid grid-cols-[110px_140px_1fr] gap-[4px]">
+                    <div class="lbl-grid grid grid-cols-[130px_1fr] items-start"><span class="pt-[4px] text-right pr-[8px]">Fecha de elaboración</span>
+                        <div class="grid grid-cols-2 gap-[4px] md:grid-cols-[110px_140px_1fr]">
                             <select v-model.number="year" class="h-[24px] border border-[#ccc] bg-white" @change="setMonth"><option v-for="y in years" :key="y" :value="y">{{ y }}</option></select>
                             <select v-model.number="month" class="h-[24px] border border-[#ccc] bg-white" @change="setMonth"><option v-for="(m, i) in MONTHS" :key="m" :value="i + 1">{{ m }}</option></select>
                             <div class="space-y-[4px]">
@@ -140,7 +140,7 @@ async function enviar() {
                             </div>
                         </div>
                     </div>
-                    <div class="grid grid-cols-[130px_1fr] items-center"><span class="text-right pr-[8px]">Envío a la DIAN</span>
+                    <div class="lbl-grid grid grid-cols-[130px_1fr] items-center"><span class="text-right pr-[8px]">Envío a la DIAN</span>
                         <div class="relative" @click.stop>
                             <button type="button" class="flex min-h-[26px] w-full flex-wrap items-center gap-[3px] border border-[#ccc] bg-white px-[6px] py-[2px] text-left" @click="open = open === 'dian' ? null : 'dian'">
                                 <span v-for="d in f.dian.slice(0, 3)" :key="d" class="rounded-[2px] bg-[#2a71b8] px-[4px] text-[11px] text-white">{{ d }} <span class="cursor-pointer" @click.stop="toggle(f.dian, d)">x</span></span>
@@ -153,7 +153,7 @@ async function enviar() {
                             </div>
                         </div>
                     </div>
-                    <label class="grid grid-cols-[130px_1fr] items-center"><span class="text-right pr-[8px]">Envío por email</span>
+                    <label class="lbl-grid grid grid-cols-[130px_1fr] items-center"><span class="text-right pr-[8px]">Envío por email</span>
                         <select v-model="f.correo" class="h-[26px] border border-[#ccc] bg-white"><option value="">Todos</option><option v-for="m in mailOptions" :key="m">{{ m }}</option></select>
                     </label>
                 </div>

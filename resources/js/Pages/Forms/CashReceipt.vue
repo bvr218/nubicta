@@ -150,7 +150,7 @@ function submit() {
 
         <section class="s-card px-[16px] py-[16px]">
             <h2 class="text-[15px] font-semibold text-ink">Datos generales</h2>
-            <div class="mt-[24px] grid grid-cols-3 gap-x-[16px] gap-y-[16px]">
+            <div class="mt-[24px] grid grid-cols-1 gap-x-[16px] gap-y-[16px] sm:grid-cols-2 md:grid-cols-3">
                 <label class="block">
                     <span class="text-[12px] text-ink">Fecha elaboración *</span>
                     <input v-model="doc.date" type="date" class="s-input mt-[6px] w-full" :class="{ 'is-invalid': doc.errors.date }" />
@@ -255,7 +255,7 @@ function submit() {
                 </template>
                 <template v-else-if="tab === 'abonos'">
                     <p class="mb-[14px] text-ink">Registra ingresos que no están vinculados a una factura.</p>
-                    <div class="grid grid-cols-3 gap-x-[16px]">
+                    <div class="grid grid-cols-1 gap-x-[16px] gap-y-[10px] sm:grid-cols-3">
                         <label class="block">
                             <span class="text-[12px] text-ink">Concepto de Ingreso*</span>
                             <span class="mt-[6px] flex items-center gap-[8px]">
@@ -280,7 +280,7 @@ function submit() {
         </section>
     </form>
 
-    <footer class="fixed bottom-0 left-[92px] right-0 z-30 flex items-center justify-between border-t border-line bg-white px-[16px] py-[10px]">
+    <footer class="fixed bottom-0 left-0 md:left-[92px] right-0 z-30 flex items-center justify-between border-t border-line bg-white px-[16px] py-[10px]">
         <Link :href="f.back" class="text-[13px] text-primary">Cancelar</Link>
         <button type="button" class="s-btn s-btn-primary" :disabled="doc.processing" @click="submit">Guardar</button>
     </footer>
@@ -294,8 +294,8 @@ function submit() {
             <div class="flex-1 space-y-[16px] overflow-y-auto px-[24px] py-[24px]">
                 <div class="rounded-[4px] border border-line px-[24px] py-[22px]"><b>Documento:</b> {{ drawer.row.name }}-1</div>
                 <div class="rounded-[4px] border border-line">
-                    <div class="grid grid-cols-[1fr_140px_140px_30px] gap-[14px] bg-[#f4f5f7] px-[24px] py-[12px] font-semibold"><span>Impuesto</span><span>Base</span><span>Cuota</span><span></span></div>
-                    <div v-for="(t, k) in drawer.taxes" :key="k" class="grid grid-cols-[1fr_140px_140px_30px] items-center gap-[14px] px-[8px] pt-[14px]">
+                    <div class="grid grid-cols-[1fr_90px_90px_24px] sm:grid-cols-[1fr_140px_140px_30px] gap-[14px] bg-[#f4f5f7] px-[24px] py-[12px] font-semibold"><span>Impuesto</span><span>Base</span><span>Cuota</span><span></span></div>
+                    <div v-for="(t, k) in drawer.taxes" :key="k" class="grid grid-cols-[1fr_90px_90px_24px] sm:grid-cols-[1fr_140px_140px_30px] items-center gap-[14px] px-[8px] pt-[14px]">
                         <span class="flex items-center gap-[10px]">
                             <select v-model="t.tax_id" class="s-input w-full" @change="pickTax(t)">
                                 <option :value="null">Selecciona una opción</option>
@@ -312,8 +312,8 @@ function submit() {
                     </div>
                 </div>
                 <div class="rounded-[4px] border border-line">
-                    <div class="grid grid-cols-[1fr_180px_30px] gap-[14px] bg-[#f4f5f7] px-[24px] py-[12px] font-semibold"><span>Descuento o ajuste</span><span>Valor</span><span></span></div>
-                    <div v-for="(d, k) in drawer.discounts" :key="k" class="grid grid-cols-[1fr_180px_30px] items-center gap-[14px] px-[8px] pt-[14px]">
+                    <div class="grid grid-cols-[1fr_120px_24px] sm:grid-cols-[1fr_180px_30px] gap-[14px] bg-[#f4f5f7] px-[24px] py-[12px] font-semibold"><span>Descuento o ajuste</span><span>Valor</span><span></span></div>
+                    <div v-for="(d, k) in drawer.discounts" :key="k" class="grid grid-cols-[1fr_120px_24px] sm:grid-cols-[1fr_180px_30px] items-center gap-[14px] px-[8px] pt-[14px]">
                         <span class="flex items-center gap-[10px]">
                             <select v-model="d.concept_id" class="s-input w-full">
                                 <option :value="null">Selecciona una opción</option>
