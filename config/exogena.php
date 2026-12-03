@@ -33,6 +33,8 @@ return [
     '1003' => ['135515' => '1301', '135517' => '1302', '135518' => '1303', '135595' => '1301', '1355' => '1301'],
     // IVA (1005 descontable / 1006 generado)
     'iva' => '2408',
+    // Formato 1012: concepto para saldos de cuentas corrientes y de ahorro (el contador debe confirmarlo con la resolución vigente)
+    '1012' => '1110',
     // Cuantias menores: terceros por debajo de este valor se agrupan en 222222222
     'minor' => ['1001' => 100000, '1007' => 500000, '1008' => 1000000, '1009' => 1000000],
 ];

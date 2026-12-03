@@ -56,6 +56,7 @@ class SettingsPageController extends Controller
                 'api' => $this->newApiToken($request),
                 'recordatorios' => $this->testReminder($request),
                 'cobranza' => $this->runCollectionTasks(),
+                'cumplimiento' => $this->runTaxAlerts(),
                 'ia' => $this->testAi(),
                 default => back()->with('success', 'Configuración guardada'),
             };
@@ -64,6 +65,21 @@ class SettingsPageController extends Controller
         $this->save($page, $data);
 
         return back()->with('success', 'Configuración guardada');
+    }
+
+    /** Genera los vencimientos y envía ya la alerta con los próximos 15 días (y lo vencido sin presentar). */
+    private function runTaxAlerts(): RedirectResponse
+    {
+        try {
+            $r = app(\App\Services\Taxes\TaxAlerts::class)->run(null, true);
+        } catch (\Throwable $e) {
+            return back()->with('error', 'No se pudo enviar la alerta: '.$e->getMessage());
+        }
+        if ($r['error']) {
+            return back()->with('error', "Se generaron {$r['created']} vencimientos, pero no se envió la alerta: {$r['error']}");
+        }
+
+        return back()->with('success', "Se generaron {$r['created']} vencimientos nuevos".($r['sent'] ? " y se envió la alerta con {$r['alerted']}." : '; no hay vencimientos en los próximos 15 días.'));
     }
 
     /** Crea una llave de acceso para la API; solo se guarda su huella (SHA-256), así que se muestra una única vez. */

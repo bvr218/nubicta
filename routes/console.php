@@ -18,3 +18,5 @@ if (config('services.siigo.auto_sync')) {
 \Illuminate\Support\Facades\Schedule::command('inventory:history')->dailyAt('03:45')->withoutOverlapping()->runInBackground();
 \Illuminate\Support\Facades\Schedule::command('siigo:orden-lineas --limite=1500')->hourlyAt(35)->withoutOverlapping()->runInBackground();
 \Illuminate\Support\Facades\Schedule::command('backups:prune')->dailyAt('04:10');
+\Illuminate\Support\Facades\Schedule::command('taxes:alerts')->dailyAt('07:15')->withoutOverlapping();
+\Illuminate\Support\Facades\Schedule::command('radian:auto')->hourlyAt(45)->between('06:00', '22:00')->withoutOverlapping(30);

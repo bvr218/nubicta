@@ -16,7 +16,14 @@ class ExogenousReport
         '1007' => '1007 - Ingresos recibidos',
         '1008' => '1008 - Saldo de cuentas por cobrar al 31 de diciembre',
         '1009' => '1009 - Saldo de cuentas por pagar al 31 de diciembre',
+        '1010' => '1010 - Información de socios, accionistas o comuneros',
+        '1012' => '1012 - Saldos en cuentas bancarias e inversiones al 31 de diciembre',
     ];
+
+    /** NIT de los bancos más comunes, para el 1012 cuando el banco no está creado como tercero. Verificar antes de presentar. */
+    private const BANK_NITS = ['bancolombia' => '890903938', 'nequi' => '890903938', 'bogot' => '860002964', 'davivienda' => '860034313', 'daviplata' => '860034313',
+        'bbva' => '860003020', 'occidente' => '890300279', 'popular' => '860007738', 'av villas' => '860035827', 'caja social' => '860007335',
+        'itau' => '890903937', 'itaú' => '890903937', 'colpatria' => '860034594', 'scotiabank' => '860034594', 'agrario' => '800037800', 'gnb' => '860050750', 'falabella' => '900047981'];
 
     private const PARTY = ['Tipo de documento', 'Número identificación', 'DV', 'Primer apellido', 'Segundo apellido', 'Primer nombre', 'Otros nombres', 'Razón social', 'Dirección', 'Código dpto.', 'Código mcp.', 'País'];
 
@@ -36,6 +43,8 @@ class ExogenousReport
             '1007' => $this->f1007($from, $to),
             '1008' => $this->balances($to, '13', '1008', true),
             '1009' => $this->balances($to, '2', '1009', false),
+            '1010' => $this->f1010($to),
+            '1012' => $this->f1012($to),
         };
     }
 
@@ -164,6 +173,47 @@ class ExogenousReport
         }
 
         return [['Concepto', ...self::PARTY, 'Saldo '.($debit ? 'cuentas por cobrar' : 'cuentas por pagar').' al 31-12'], $this->minor($this->sorted($out), $format, [13])];
+    }
+
+    /** Socios: saldo crédito de capital y aportes (cuentas 31) por tercero al 31-12 y su porcentaje de participación. */
+    private function f1010(string $to): array
+    {
+        $rows = DB::table('ledger_lines')->where('company_id', CurrentCompany::id())->where('date', '<=', $to)
+            ->where(fn ($q) => $q->where('account_code', 'like', '3105%')->orWhere('account_code', 'like', '3115%')->orWhere('account_code', 'like', '3130%'))
+            ->whereNotNull('contact_id')->groupBy('contact_id')->selectRaw('contact_id, sum(credit) - sum(debit) v')->pluck('v', 'contact_id')
+            ->map(fn ($v) => (float) $v)->filter(fn ($v) => $v >= 1);
+        $total = $rows->sum();
+        $out = [];
+        foreach ($rows as $cid => $v) {
+            $pct = $total > 0 ? round($v / $total * 100, 2) : 0;
+            $out[] = [...$this->party((int) $cid), round($v, 0), (int) floor($pct), (int) round(($pct - floor($pct)) * 100)];
+        }
+        usort($out, fn ($a, $b) => $b[12] <=> $a[12]);
+
+        return [[...self::PARTY, 'Valor patrimonial de las acciones o aportes al 31-12', 'Porcentaje de participación', 'Porcentaje de participación (posición decimal)'], $out];
+    }
+
+    /** Saldo de cada cuenta bancaria al 31-12 identificando la entidad financiera. */
+    private function f1012(string $to): array
+    {
+        $out = [];
+        $accounts = DB::table('bank_accounts')->join('accounts', 'accounts.id', '=', 'bank_accounts.account_id')
+            ->where('bank_accounts.company_id', CurrentCompany::id())->get(['bank_accounts.name', 'bank_accounts.bank_name', 'bank_accounts.kind', 'accounts.code']);
+        foreach ($accounts as $a) {
+            if (! str_starts_with((string) $a->code, '111') && ! str_starts_with((string) $a->code, '112')) {
+                continue;
+            }
+            $v = (float) DB::table('ledger_lines')->where('company_id', CurrentCompany::id())->where('date', '<=', $to)->where('account_code', $a->code)
+                ->selectRaw('coalesce(sum(debit) - sum(credit), 0) v')->value('v');
+            $bank = mb_strtolower(trim(($a->bank_name ?: '').' '.$a->name));
+            $nit = collect(self::BANK_NITS)->first(fn ($n, $k) => str_contains($bank, $k)) ?? '';
+            $contact = $nit !== '' ? DB::table('contacts')->where('company_id', CurrentCompany::id())->where('identification', $nit)->value('id') : null;
+            $party = $contact ? $this->party((int) $contact)
+                : ['31', $nit, $nit !== '' ? (string) \App\Support\ColombianNit::digitFor('31', $nit) : '', '', '', '', '', $a->bank_name ?: $a->name, '', '', '', '169'];
+            $out[] = [(string) config('exogena.1012', '1110'), ...$party, round($v, 0)];
+        }
+
+        return [['Concepto', ...self::PARTY, 'Saldo al 31-12'], $out];
     }
 
     private function movements(string $from, string $to, array $prefixes)
