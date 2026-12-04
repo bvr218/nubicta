@@ -4,6 +4,7 @@ import { router, usePage } from '@inertiajs/vue3';
 import SideMenu from '../Components/Layout/SideMenu.vue';
 import TopBar from '../Components/Layout/TopBar.vue';
 import Toast from '../Components/Toast.vue';
+import PermissionDeniedModal from '../Components/PermissionDeniedModal.vue';
 
 const page = usePage();
 const nav = computed(() => page.props.nav ?? { sidebar: [], create: {} });
@@ -21,5 +22,6 @@ onBeforeUnmount(router.on('navigate', () => (mobileMenu.value = false)));
             </main>
         </div>
         <Toast />
+        <PermissionDeniedModal />
     </div>
 </template>

@@ -36,7 +36,7 @@ abstract class ApiBaseController extends Controller
     {
         $user = Auth::user();
         if ($user && ! Gate::forUser($user)->allows($permission)) {
-            throw new HttpException(403, "El usuario de la llave no tiene el permiso {$permission}.");
+            throw new \App\Exceptions\PermissionDenied($permission);
         }
     }
 

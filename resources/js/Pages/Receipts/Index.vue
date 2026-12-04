@@ -6,6 +6,7 @@ import Pager from '../../Components/Pager.vue';
 import EmptyState from '../../Components/EmptyState.vue';
 import RowMenu from '../../Components/RowMenu.vue';
 import ListFilters from '../../Components/ListFilters.vue';
+import PermissionGate from '../../Components/PermissionGate.vue';
 
 const props = defineProps({
     receipts: { type: Object, required: true },
@@ -18,6 +19,7 @@ const props = defineProps({
 });
 const money = (v) => Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' COP';
 const rc = computed(() => props.type === 'RC');
+const createPerm = computed(() => (rc.value ? 'ventas.crear' : 'compras.crear'));
 const REPORTS = computed(() => rc.value
     ? [['Recibos de caja detallado por facturas', '/reportes/recibos-caja-facturas'], ['Movimiento de recibos de caja', '/reportes/movimiento-recibos?clase=RC'], ['Ver más reportes', '/reportes']]
     : [['Movimiento de recibos de pago / egreso', '/reportes/movimiento-recibos?clase=RP'], ['Ver más reportes', '/reportes']]);
@@ -50,13 +52,15 @@ function send() {
                     <Link v-for="[l, u] in REPORTS" :key="l" :href="u" class="block px-[14px] py-[8px] text-[13px] text-ink hover:bg-[#f0f9ff]">{{ l }}</Link>
                 </div>
             </div>
-            <div class="relative inline-flex" @click.stop>
-                <Link :href="rc ? '/ventas/recibos/crear' : '/compras/egresos/crear'" class="s-btn s-btn-primary rounded-r-none">{{ rc ? 'Crear Recibo de caja' : 'Crear Recibo de pago' }}</Link>
-                <button type="button" class="s-btn s-btn-primary rounded-l-none border-l border-white/40 px-[12px]" aria-label="Más opciones" @click="menu = menu === 'crear' ? null : 'crear'"><Icon icon="caret-down" /></button>
-                <div v-if="menu === 'crear'" class="absolute right-0 top-[40px] z-30 w-[230px] rounded-[6px] bg-white py-[6px] shadow-lg">
-                    <Link href="/contabilidad/ajustes-cartera/crear" class="block px-[14px] py-[8px] text-[13px] text-ink hover:bg-[#f0f9ff]">Ajuste de cartera / proveedores</Link>
+            <PermissionGate :perm="createPerm">
+                <div class="relative inline-flex" @click.stop>
+                    <Link :href="rc ? '/ventas/recibos/crear' : '/compras/egresos/crear'" class="s-btn s-btn-primary rounded-r-none">{{ rc ? 'Crear Recibo de caja' : 'Crear Recibo de pago' }}</Link>
+                    <button type="button" class="s-btn s-btn-primary rounded-l-none border-l border-white/40 px-[12px]" aria-label="Más opciones" @click="menu = menu === 'crear' ? null : 'crear'"><Icon icon="caret-down" /></button>
+                    <div v-if="menu === 'crear'" class="absolute right-0 top-[40px] z-30 w-[230px] rounded-[6px] bg-white py-[6px] shadow-lg">
+                        <Link href="/contabilidad/ajustes-cartera/crear" class="block px-[14px] py-[8px] text-[13px] text-ink hover:bg-[#f0f9ff]">Ajuste de cartera / proveedores</Link>
+                    </div>
                 </div>
-            </div>
+            </PermissionGate>
         </ListFilters>
         <div class="s-table-wrap">
             <table class="sticky-actions s-table">

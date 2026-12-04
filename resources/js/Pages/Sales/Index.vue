@@ -5,6 +5,7 @@ import PageHeader from '../../Components/PageHeader.vue';
 import Pager from '../../Components/Pager.vue';
 import EmptyState from '../../Components/EmptyState.vue';
 import RowMenu from '../../Components/RowMenu.vue';
+import PermissionGate from '../../Components/PermissionGate.vue';
 
 const props = defineProps({
     documents: { type: Object, required: true },
@@ -68,13 +69,15 @@ function send() {
                         <Link v-for="[l, u] in REPORTS" :key="l" :href="u" class="block px-[14px] py-[8px] text-[13px] text-ink hover:bg-[#f0f9ff]">{{ l }}</Link>
                     </div>
                 </div>
-                <div class="relative inline-flex" @click.stop>
-                    <Link href="/ventas/facturas/crear" class="s-btn s-btn-primary w-[150px] rounded-r-none">Crear factura</Link>
-                    <button type="button" class="s-btn s-btn-primary rounded-l-none border-l border-white/40 px-[12px]" aria-label="Más opciones" @click="menu = menu === 'crear' ? null : 'crear'"><Icon icon="caret-down" /></button>
-                    <div v-if="menu === 'crear'" class="absolute right-0 top-[40px] z-30 w-[190px] rounded-[6px] bg-white py-[6px] shadow-lg">
-                        <Link href="/ventas/facturas-recurrentes/crear" class="block px-[14px] py-[8px] text-[13px] text-ink hover:bg-[#f0f9ff]">Factura recurrente</Link>
+                <PermissionGate perm="ventas.crear">
+                    <div class="relative inline-flex" @click.stop>
+                        <Link href="/ventas/facturas/crear" class="s-btn s-btn-primary w-[150px] rounded-r-none">Crear factura</Link>
+                        <button type="button" class="s-btn s-btn-primary rounded-l-none border-l border-white/40 px-[12px]" aria-label="Más opciones" @click="menu = menu === 'crear' ? null : 'crear'"><Icon icon="caret-down" /></button>
+                        <div v-if="menu === 'crear'" class="absolute right-0 top-[40px] z-30 w-[190px] rounded-[6px] bg-white py-[6px] shadow-lg">
+                            <Link href="/ventas/facturas-recurrentes/crear" class="block px-[14px] py-[8px] text-[13px] text-ink hover:bg-[#f0f9ff]">Factura recurrente</Link>
+                        </div>
                     </div>
-                </div>
+                </PermissionGate>
             </div>
         </div>
         <div v-if="showFilters" class="flex flex-wrap items-end gap-3 px-[16px] pb-[16px]">
