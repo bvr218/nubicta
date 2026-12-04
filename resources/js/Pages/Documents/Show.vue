@@ -5,6 +5,7 @@ import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import { alertDialog, confirmDialog, promptDialog } from '../../composables/dialog';
 import PageHeader from '../../Components/PageHeader.vue';
 import DocumentSheet from '../../Components/DocumentSheet.vue';
+import PermissionGate from '../../Components/PermissionGate.vue';
 
 /* Detalle de un documento con su contabilizacion, movimientos de inventario y acciones (editar, anular, imprimir, XML).
    Los documentos de venta muestran el estado DIAN y correo arriba y la representacion grafica debajo. */
@@ -137,13 +138,15 @@ async function sendMail() {
         </div>
         <div v-else-if="quote" class="mt-[14px] flex items-center justify-between border-t border-line pt-[26px]" @click.stop>
             <div class="flex items-center gap-[12px]">
-                <div class="relative flex">
-                    <Link :href="`/ventas/facturas/crear?desde=${d.id}`" class="s-btn h-[34px] rounded-r-none bg-[#6cb42c] px-[16px] text-[13px] font-semibold text-white hover:bg-[#5ea226]">Facturar</Link>
-                    <button type="button" class="s-btn h-[34px] rounded-l-none border-l border-[#ffffff66] bg-[#6cb42c] px-[8px] text-white hover:bg-[#5ea226]" @click="menu = menu === 'fac' ? '' : 'fac'"><Icon icon="caret-down" /></button>
-                    <div v-if="menu === 'fac'" class="absolute left-[66px] top-[38px] z-20 min-w-[178px] rounded-[4px] bg-white py-[4px] text-[13px] shadow-lg">
-                        <Link :href="`/ventas/remisiones/crear?desde=${d.id}`" class="block px-[14px] py-[7px] hover:bg-[#f0f9ff]">Remisionar</Link>
+                <PermissionGate perm="ventas.crear">
+                    <div class="relative flex">
+                        <Link :href="`/ventas/facturas/crear?desde=${d.id}`" class="s-btn h-[34px] rounded-r-none bg-[#6cb42c] px-[16px] text-[13px] font-semibold text-white hover:bg-[#5ea226]">Facturar</Link>
+                        <button type="button" class="s-btn h-[34px] rounded-l-none border-l border-[#ffffff66] bg-[#6cb42c] px-[8px] text-white hover:bg-[#5ea226]" @click="menu = menu === 'fac' ? '' : 'fac'"><Icon icon="caret-down" /></button>
+                        <div v-if="menu === 'fac'" class="absolute left-[66px] top-[38px] z-20 min-w-[178px] rounded-[4px] bg-white py-[4px] text-[13px] shadow-lg">
+                            <Link :href="`/ventas/remisiones/crear?desde=${d.id}`" class="block px-[14px] py-[7px] hover:bg-[#f0f9ff]">Remisionar</Link>
+                        </div>
                     </div>
-                </div>
+                </PermissionGate>
                 <div class="relative flex">
                     <button type="button" class="s-btn s-btn-outline h-[34px] rounded-r-none px-[16px] text-[13px] font-semibold disabled:opacity-60" :disabled="!!d.blocker" :title="d.blocker" @click="setStatus(d.quote_status === 'approved' ? 'pendiente' : 'aprobar')">{{ d.quote_status === 'approved' ? 'Aprobada' : 'Aprobar' }}</button>
                     <button type="button" class="s-btn s-btn-outline h-[34px] rounded-l-none border-l-0 px-[8px] disabled:opacity-60" :disabled="!!d.blocker" @click="menu = menu === 'apr' ? '' : 'apr'"><Icon icon="caret-down" /></button>

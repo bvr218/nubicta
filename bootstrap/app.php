@@ -1,11 +1,15 @@
 <?php
 
 use App\Http\Middleware\HandleInertiaRequests;
+use App\Support\PermissionExplainer;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -25,6 +29,60 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
+
+        // Avisos claros de permiso negado (403), iguales en web, Inertia y API.
+        $denied = function (Request $request, ?string $permission = null) {
+            $user = $request->user();
+            if ($permission === null && ($route = $request->route())) {
+                foreach ($route->gatherMiddleware() as $m) {
+                    if (is_string($m) && str_starts_with($m, 'can:')) {
+                        $ability = explode(',', substr($m, 4))[0];
+                        if (! $user || Gate::forUser($user)->denies($ability)) {
+                            $permission = $ability;
+                            break;
+                        }
+                    }
+                }
+            }
+            $data = PermissionExplainer::explain($user, $permission);
+            $data['url'] = $request->fullUrl();
+
+            if ($request->header('X-Inertia')) {
+                $previous = url()->previous();
+                $target = ($previous && $previous !== $request->fullUrl()) ? $previous : '/';
+
+                return redirect($target)->with('permission_denied', $data);
+            }
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return response()->json([
+                    'message' => $data['message'],
+                    'permiso' => $data['permission'],
+                    'perfil' => $data['role'],
+                    'administradores' => array_column($data['admins'], 'name'),
+                    'solicitable' => $data['requestable'],
+                ], 403);
+            }
+
+            return response()->view('errors.403', ['denied' => $data], 403);
+        };
+
+        $exceptions->render(function (AuthorizationException $e, Request $request) use ($denied) {
+            // Respeta un status propio distinto de 403 (denyWithStatus/denyAsNotFound): no es un permiso negado.
+            if ($e->hasStatus() && $e->status() !== 403) {
+                return null;
+            }
+
+            return $denied($request);
+        });
+        $exceptions->render(function (HttpExceptionInterface $e, Request $request) use ($denied) {
+            if ($e->getStatusCode() !== 403) {
+                return null;
+            }
+
+            // La excepción propia de la API (y cualquier 403) ya sabe el permiso cuando aplica.
+            return $denied($request, $e instanceof \App\Exceptions\PermissionDenied ? $e->permission : null);
+        });
+
         $exceptions->render(function (QueryException $e, Request $request) {
             if (config('app.debug')) {
                 return null;

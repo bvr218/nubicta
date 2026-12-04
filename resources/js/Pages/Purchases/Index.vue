@@ -4,6 +4,7 @@ import { Head, Link, router } from '@inertiajs/vue3';
 import PageHeader from '../../Components/PageHeader.vue';
 import Pager from '../../Components/Pager.vue';
 import EmptyState from '../../Components/EmptyState.vue';
+import PermissionGate from '../../Components/PermissionGate.vue';
 
 const props = defineProps({
     documents: { type: Object, required: true },
@@ -38,12 +39,14 @@ const TIPOS = { FC: 'Compra/Gasto', DS: 'Documento soporte', NA: 'Nota de ajuste
     <PageHeader title="Compras y gastos" :tabs="tabs" active="Documentos de compras y gastos" />
 
     <div class="-mx-3 md:-mx-[22px] flex justify-end bg-[#eef1f4] px-[22px] py-[14px]">
-        <div class="relative">
-            <button type="button" class="s-btn s-btn-primary" @click="newMenu = !newMenu">Nueva Compra / Gasto / Doc Soporte <Icon icon="chevron-down" /></button>
-            <div v-if="newMenu" class="absolute right-0 z-20 mt-1 w-[230px] rounded-[6px] bg-white py-1 shadow-lg">
-                <Link v-for="[l, u] in NEW" :key="l" :href="u" class="block px-4 py-2 hover:bg-primary-light">{{ l }}</Link>
+        <PermissionGate perm="compras.crear">
+            <div class="relative">
+                <button type="button" class="s-btn s-btn-primary" @click="newMenu = !newMenu">Nueva Compra / Gasto / Doc Soporte <Icon icon="chevron-down" /></button>
+                <div v-if="newMenu" class="absolute right-0 z-20 mt-1 w-[230px] rounded-[6px] bg-white py-1 shadow-lg">
+                    <Link v-for="[l, u] in NEW" :key="l" :href="u" class="block px-4 py-2 hover:bg-primary-light">{{ l }}</Link>
+                </div>
             </div>
-        </div>
+        </PermissionGate>
     </div>
     <h2 class="-mx-3 md:-mx-[22px] border-b border-line bg-white px-[22px] py-[18px] text-[22px] font-semibold text-ink">Compras, Gastos y Documento Soporte</h2>
 

@@ -10,7 +10,7 @@ import {
     faEllipsisVertical, faFilter, faCircleInfo, faArrowLeft, faCircleCheck, faCircleXmark, faCircleExclamation, faCaretRight,
     faTrashCan, faPaperclip, faCirclePlus, faCloudArrowUp, faCalendarDays, faCaretDown, faUpRightAndDownLeftFromCenter,
     faFileCode, faBan, faFileImport, faLink, faLinkSlash, faScaleBalanced, faCalculator, faPlay, faList, faArrowRightArrowLeft, faMoneyCheck, faCoins, faFilePdf, faCopy, faRotate, faArrowUp, faUpRightFromSquare, faFloppyDisk, faRotateLeft, faServer, faPaperPlane, faKey, faCertificate, faTableColumns,
-    faFile, faComment, faFileCirclePlus, faAngleRight, faAngleLeft, faAngleUp, faAngleDown, faStar, faUser, faWandMagicSparkles, faBars, faSpinner,
+    faFile, faComment, faFileCirclePlus, faAngleRight, faAngleLeft, faAngleUp, faAngleDown, faStar, faUser, faWandMagicSparkles, faBars, faSpinner, faLock,
 } from '@fortawesome/free-solid-svg-icons';
 
 library.add(
@@ -24,5 +24,5 @@ library.add(
     faEllipsisVertical, faFilter, faCircleInfo, faArrowLeft, faCircleCheck, faCircleXmark, faCircleExclamation, faCaretRight,
     faTrashCan, faPaperclip, faCirclePlus, faCloudArrowUp, faCalendarDays, faCaretDown, faUpRightAndDownLeftFromCenter,
     faFileCode, faBan, faFileImport, faLink, faLinkSlash, faScaleBalanced, faCalculator, faPlay, faList, faArrowRightArrowLeft, faMoneyCheck, faCoins, faFilePdf, faCopy, faRotate, faArrowUp, faUpRightFromSquare, faFloppyDisk, faRotateLeft, faServer, faPaperPlane, faKey, faCertificate, faTableColumns,
-    faFile, faComment, faFileCirclePlus, faAngleRight, faAngleLeft, faAngleUp, faAngleDown, faStar, faUser, faWandMagicSparkles, faBars, faSpinner,
+    faFile, faComment, faFileCirclePlus, faAngleRight, faAngleLeft, faAngleUp, faAngleDown, faStar, faUser, faWandMagicSparkles, faBars, faSpinner, faLock,
 );
