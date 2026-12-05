@@ -315,6 +315,13 @@ class DocumentFormController extends Controller
                 throw ValidationException::withMessages(['items' => 'El documento DIAN ya fue causado o todavía no se puede causar.']);
             }
         }
+        if ($inbox) {
+            foreach ((array) $request->input('items', []) as $line) {
+                if (! empty($line['is_rounding'])) {
+                    app(PurchaseInbox::class)->validateRoundingAccount($line['account_id'] ?? null);
+                }
+            }
+        }
         $this->validateLines($request, $form);
         if (isset($form['dian_reason'])) {
             $this->validateCorrection($request, $form);

@@ -28,6 +28,7 @@ const blankItem = () => ({ type: 'Producto', item_id: null, label: '', descripti
 const blankPrincipal = () => ({ contact_id: null, label: '', identificacion: '', dv: '', nombre: '', ciudad: '', codigo_ciudad: '', regimen: '', correo: '', direccion: '', logo_url: '', telefono: '', whatsapp: '', sitio: '', atencion: '', cuentas: '' });
 const blankPayment = () => ({ method_id: null, label: '', value: 0, range: '0', due_date: null });
 const defaultType = props.docTypes.length === 1 || !f.purchase ? ((f.dian_reason && props.docTypes.find((t) => t.electronic)) || props.docTypes[0])?.id ?? null : null;
+const { import_tax_warnings: importTaxWarnings = [], ...initial } = props.initial ?? {};
 
 const doc = useForm({
     action: '',
@@ -51,7 +52,7 @@ const doc = useForm({
     payments: [blankPayment()],
     summary_retentions: Object.fromEntries((f.retentions ?? []).map((r) => [r, null])),
     total: 0,
-    ...(props.initial ?? {}),
+    ...initial,
     checks: { ...Object.fromEntries((f.checks ?? []).map((c) => [c, false])), ...(props.initial?.checks ?? {}) },
     summary_retentions: { ...Object.fromEntries((f.retentions ?? []).map((r) => [r, null])), ...(props.initial?.summary_retentions ?? {}) },
 });
@@ -116,10 +117,10 @@ const totals = computed(() => {
     });
     const charges = group('charge').filter((c) => c.value > 0);
     const withholdings = group('wh').filter((w) => w.value > 0);
-    const net = subtotal + sum('tax') - sum('withholding') - summary.reduce((a, s) => a + s.value, 0);
+    const net = round(subtotal + sum('tax') - sum('withholding') - summary.reduce((a, s) => a + s.value, 0));
     const paid = doc.payment_form === 'contado' || (f.credit_toggle && doc.credit) ? net : doc.payments.reduce((a, p) => a + Number(p.value || 0), 0);
 
-    return { gross: sum('gross'), disc: sum('disc'), subtotal, charges, withholdings, summary, net: round(net), paid: round(paid) };
+    return { gross: sum('gross'), disc: sum('disc'), subtotal, charges, withholdings, summary, net, paid: round(paid) };
 });
 
 const summaryOptions = (kind) => props.withholdings.filter((w) => w.type === kind);
@@ -387,7 +388,7 @@ async function submit(action) {
         principal: d.mandate ? d.principal : null,
         external_invoice: d.use_external ? d.external_invoice : null,
         related_id: d.use_external ? null : d.related_id,
-        items: d.items.filter((i) => i.item_id || i.free).map((i) => ({
+        items: d.items.filter((i) => i.item_id || i.free || i.is_rounding).map((i) => ({
             ...i,
             product_id: i.free || i.type !== 'Producto' ? null : i.item_id,
             account_id: !i.free && i.type === 'Cuenta contable' ? i.item_id : null,
@@ -419,6 +420,9 @@ async function submit(action) {
             <div v-if="unhandledErrors.length" class="mt-[12px] rounded-[2px] border border-[#e5b6b6] bg-[#fdecec] px-[12px] py-[8px] text-[12px] text-[#c62828]" role="alert">
                 <p class="mb-[4px] font-semibold">No se pudo guardar el documento:</p>
                 <p v-for="error in unhandledErrors" :key="error.field">{{ error.message }}</p>
+            </div>
+            <div v-if="importTaxWarnings.length" class="mt-[12px] rounded-[2px] bg-[#fff4de] px-[12px] py-[8px] text-[12px] text-[#a86b00]" role="alert">
+                <p v-for="warning in importTaxWarnings" :key="warning">{{ warning }}</p>
             </div>
             <div v-if="f.classic" class="mt-[14px] flex justify-end gap-[8px]">
                 <button v-for="b in f.buttons" :key="b" type="button" class="doc-btn doc-btn-green" :disabled="doc.processing" @click="submit(b)">{{ b }}</button>
@@ -646,13 +650,13 @@ async function submit(action) {
                                     </select>
                                 </td>
                                 <td v-if="f.item_type" data-label="Tipo">
-                                    <select v-model="row.type" class="doc-input px-[2px]" @change="row.item_id = null; row.label = ''">
+                                    <select v-model="row.type" class="doc-input px-[2px]" @change="row.item_id = null; row.label = ''; if (row.is_rounding) { row.is_rounding = false; row.tax_code = null; }">
                                         <option v-for="(label, t) in itemTypes" :key="t" :value="t">{{ label }}</option>
                                     </select>
                                 </td>
                                 <td class="dc-wide" data-label="Producto">
                                     <span v-if="row.free" class="text-[11px] text-[#666]">Línea libre</span>
-                                    <DocSearch v-else v-model="row.item_id" v-model:label="row.label" :url="ITEM_URL[row.type]" :placeholder="sale && idx > 0 && !row.item_id ? 'Agregar otro ítem' : 'Buscar'"
+                                    <DocSearch v-else v-model="row.item_id" v-model:label="row.label" :url="ITEM_URL[row.type]" :placeholder="row.is_rounding ? 'Selecciona cuenta' : (sale && idx > 0 && !row.item_id ? 'Agregar otro ítem' : 'Buscar')"
                                         :columns="sale && row.type === 'Producto' ? PRODUCT_COLUMNS : null" :create-url="sale && row.type === 'Producto' ? '/productos/crear' : ''"
                                         :display="sale && row.type === 'Producto' ? 'code' : 'label'" @pick="(i) => pickItem(row, idx, i)" />
                                 </td>
@@ -677,7 +681,7 @@ async function submit(action) {
                                         <label v-if="mandateDoc" class="mt-[2px] flex items-center gap-[2px] text-[10px]"><input type="checkbox" :checked="row.tax_code === 'ZZ'" @change="setZz(row, $event.target.checked)" /> No aplica (ZZ)</label>
                                     </td>
                                     <td v-if="f.classic" data-label="Vr. + cargos"><input :value="money(lineCalc(row).base + lineCalc(row).tax)" readonly class="doc-input doc-num bg-[#f2f2f2]" /></td>
-                                    <td data-label="Impuesto retención"><select v-model="row.withholding_id" class="doc-input px-[1px]"><option :value="null"></option><option v-for="t in itemWithholdings" :key="t.id" :value="t.id">{{ t.name }}</option></select></td>
+                                    <td data-label="Impuesto retención"><select v-model="row.withholding_id" class="doc-input px-[1px]" :disabled="row.tax_code === 'ZZ'"><option :value="null"></option><option v-for="t in itemWithholdings" :key="t.id" :value="t.id">{{ t.name }}</option></select></td>
                                 </template>
                                 <td v-else data-label="Impuestos">
                                     <div class="flex items-center gap-[4px]">

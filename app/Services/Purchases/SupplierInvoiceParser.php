@@ -63,22 +63,31 @@ class SupplierInvoiceParser
             'DebitNote' => $v('/*/cbc:DebitNoteTypeCode'),
         };
         $documentClass = self::documentClass($doc->getName(), $typeCode);
+        $rounding = $v('/*/cac:LegalMonetaryTotal/cbc:PayableRoundingAmount | /*/cac:RequestedMonetaryTotal/cbc:PayableRoundingAmount');
+        if ($rounding !== '' && (! is_numeric($rounding) || ! is_finite((float) $rounding) || abs((float) $rounding - round((float) $rounding, 2)) > 0.0000001)) {
+            throw new RuntimeException('El ajuste por redondeo del XML debe ser un valor válido con máximo dos decimales.');
+        }
 
         $lines = [];
         foreach ($this->x($doc, "/*/cac:$lineTag") as $line) {
             $line->registerXPathNamespace('cbc', self::NS['cbc']);
             $line->registerXPathNamespace('cac', self::NS['cac']);
             $lv = fn (string $p) => trim((string) ($line->xpath($p)[0] ?? ''));
+            $baseQuantity = $lv('cac:Price/cbc:BaseQuantity');
+            if ($baseQuantity !== '' && (! is_numeric($baseQuantity) || (float) $baseQuantity <= 0)) {
+                throw new RuntimeException('La cantidad base del precio debe ser mayor que cero.');
+            }
             $lines[] = [
                 'code' => $lv('cac:Item/cac:StandardItemIdentification/cbc:ID') ?: $lv('cac:Item/cac:SellersItemIdentification/cbc:ID'),
                 'description' => $lv('cac:Item/cbc:Description'),
                 'quantity' => (float) $lv("cbc:$qtyTag"),
-                'price' => (float) $lv('cac:Price/cbc:PriceAmount'),
+                'price' => (float) $lv('cac:Price/cbc:PriceAmount') / ($baseQuantity !== '' ? (float) $baseQuantity : 1),
                 'subtotal' => (float) $lv('cbc:LineExtensionAmount'),
                 'tax_percent' => (float) $lv('cac:TaxTotal/cac:TaxSubtotal/cac:TaxCategory/cbc:Percent'),
                 'tax' => (float) $lv('cac:TaxTotal/cbc:TaxAmount'),
                 // 01 IVA, 04 INC (impoconsumo)...: el comprador no descuenta el INC, lo lleva al costo o gasto.
                 'tax_scheme' => $lv('cac:TaxTotal/cac:TaxSubtotal/cac:TaxCategory/cac:TaxScheme/cbc:ID'),
+                'has_discount' => (bool) $line->xpath('cac:AllowanceCharge[cbc:ChargeIndicator="false" or cbc:ChargeIndicator="0"] | cac:Price/cac:AllowanceCharge[cbc:ChargeIndicator="false" or cbc:ChargeIndicator="0"]'),
             ];
         }
 
@@ -149,6 +158,7 @@ class SupplierInvoiceParser
                 'tax' => (float) $v('/*/cac:LegalMonetaryTotal/cbc:TaxInclusiveAmount') - (float) $v('/*/cac:LegalMonetaryTotal/cbc:TaxExclusiveAmount'),
                 'discount' => (float) $v('/*/cac:LegalMonetaryTotal/cbc:AllowanceTotalAmount'),
                 'charges' => (float) $v('/*/cac:LegalMonetaryTotal/cbc:ChargeTotalAmount'),
+                'rounding' => $rounding !== '' ? round((float) $rounding, 2) : 0.0,
                 'total' => (float) $v('/*/cac:LegalMonetaryTotal/cbc:PayableAmount'),
             ],
         ];

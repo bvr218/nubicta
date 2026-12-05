@@ -70,7 +70,7 @@ function choose(file) {
         <section class="s-card mt-[14px] overflow-hidden">
             <div class="s-table-wrap">
                 <table class="s-table text-[13px]">
-                    <thead><tr><th>Código</th><th>Descripción</th><th>Producto en el ERP</th><th class="text-right">Cantidad</th><th class="text-right">Valor unitario</th><th class="text-right">% IVA</th><th class="text-right">Impuesto</th><th class="text-right">Subtotal</th></tr></thead>
+                    <thead><tr><th>Código</th><th>Descripción</th><th>Producto en el ERP</th><th class="text-right">Cantidad</th><th class="text-right">Valor unitario</th><th class="text-right">% Impuesto</th><th class="text-right">Impuesto</th><th class="text-right">Subtotal</th></tr></thead>
                     <tbody>
                         <tr v-for="(l, i) in preview.lines" :key="i">
                             <td>{{ l.code }}</td><td>{{ l.description }}</td>
@@ -93,6 +93,7 @@ function choose(file) {
                 <div class="flex justify-between"><dt>Subtotal</dt><dd>{{ money(preview.totals.subtotal) }}</dd></div>
                 <div class="flex justify-between"><dt>Descuentos</dt><dd>{{ money(preview.totals.discount) }}</dd></div>
                 <div class="flex justify-between"><dt>Impuestos</dt><dd>{{ money(preview.totals.tax) }}</dd></div>
+                <div v-if="preview.totals.rounding" class="flex justify-between"><dt>Ajuste por redondeo</dt><dd>{{ money(preview.totals.rounding) }}</dd></div>
                 <div class="flex justify-between border-t border-line pt-[6px] text-[15px] font-bold"><dt>Total a pagar</dt><dd>{{ money(preview.totals.total) }}</dd></div>
             </dl>
         </section>

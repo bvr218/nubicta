@@ -411,6 +411,7 @@ class DocumentLocator
                 'description' => $i->description ?? '', 'quantity' => (float) $i->quantity, 'price' => (float) $i->price,
                 'discount' => $sales ? TradeRegistrar::discountPercent((float) $i->quantity, (float) $i->price, (float) $i->discount) : (float) $i->discount,
                 'tax_id' => $charge?->tax_id, 'withholding_id' => $withholding?->tax_id,
+                ...(! $sales && (float) $i->price < 0 && ! $charge ? ['tax_code' => 'ZZ'] : []),
             ];
         })->all();
 

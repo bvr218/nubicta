@@ -2,6 +2,7 @@
 
 namespace App\Services\Purchases;
 
+use App\Models\Account;
 use App\Models\Company;
 use App\Models\Contact;
 use App\Models\ContactPerson;
@@ -17,6 +18,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use Throwable;
 
@@ -174,18 +176,38 @@ class PurchaseInbox
             $contact->update(['is_supplier' => true]);
         }
 
-        $vat = Tax::query()->where('active', true)->where('type', 'IVA')->get(['id', 'percentage']);
+        $taxes = Tax::query()->where('active', true)->where('fixed_value', false)->whereIn('type', ['IVA', 'Impoconsumo'])->get(['id', 'type', 'percentage']);
         $matches = $this->matcher->suggestions($doc, $data);
-        $items = collect($data['lines'])->map(function ($l, $i) use ($vat, $matches) {
+        $taxWarnings = [];
+        $items = collect($data['lines'])->map(function ($l, $i) use ($taxes, $matches, &$taxWarnings) {
             [$price, $discount] = $this->linePrice($l);
+            $taxType = match ($l['tax_scheme']) {
+                Tax::TYPES['IVA'] => 'IVA',
+                Tax::TYPES['Impoconsumo'] => 'Impoconsumo',
+                default => null,
+            };
+            $tax = $l['tax_percent'] > 0 && $taxType
+                ? $taxes->first(fn ($t) => $t->type === $taxType && abs((float) $t->percentage - $l['tax_percent']) < 0.01)
+                : null;
+            if (($l['tax_percent'] > 0 || $l['tax'] > 0) && ! $tax) {
+                $code = $l['tax_scheme'] ?: 'no indicado';
+                $taxWarnings[] = 'Ítem '.($i + 1).": no se encontró un impuesto activo para el código DIAN {$code} y tarifa {$l['tax_percent']} %. Selecciónalo manualmente.";
+            }
 
             return [
                 'type' => 'Producto', 'item_id' => $matches[$i]['product_id'] ?? null, 'label' => $matches[$i]['label'] ?? '',
                 'description' => $l['description'], 'quantity' => $l['quantity'], 'price' => $price, 'discount' => $discount,
-                'tax_id' => $l['tax_percent'] > 0 ? $vat->first(fn ($t) => abs((float) $t->percentage - $l['tax_percent']) < 0.01)?->id : null,
+                'tax_id' => $tax?->id,
                 'withholding_id' => null,
             ];
         })->all();
+        if ($data['totals']['rounding'] != 0.0) {
+            $items[] = [
+                'type' => 'Cuenta contable', 'item_id' => null, 'label' => '', 'description' => 'Ajuste por redondeo',
+                'quantity' => 1, 'price' => $data['totals']['rounding'], 'discount' => 0,
+                'tax_id' => null, 'withholding_id' => null, 'tax_code' => $data['totals']['rounding'] < 0 ? 'ZZ' : null, 'is_rounding' => true,
+            ];
+        }
         preg_match('/^([A-Za-z]*)(.*)$/', $data['number'], $m);
         $isNote = in_array($doc->document_class, ['NC', 'ND', 'NA'], true);
         $credit = $isNote || $data['payment_means'] === '2';
@@ -207,9 +229,20 @@ class PurchaseInbox
             'related_label' => $relatedPurchase ? "{$relatedPurchase->name} - {$contact->name}" : null,
             'person_id' => ContactPerson::query()->where('contact_id', $contact->id)->orderBy('id')->value('id'),
             'supplier_prefix' => $m[1] ?? '', 'supplier_number' => $m[2] ?? $data['number'],
-            'items' => $items, 'credit' => $credit, 'due_date' => $credit ? ($data['due_date'] ?: $data['date']) : null, 'payments' => [],
+            'items' => $items, 'import_tax_warnings' => $taxWarnings,
+            'credit' => $credit, 'due_date' => $credit ? ($data['due_date'] ?: $data['date']) : null, 'payments' => [],
             'observations' => "{$data['kind']} {$data['number']} - CUFE/CUDE {$data['cufe']}",
         ];
+    }
+
+    public function validateRoundingAccount(mixed $accountId): void
+    {
+        $account = filter_var($accountId, FILTER_VALIDATE_INT)
+            ? Account::query()->whereKey((int) $accountId)->where('active', true)->where('transactional', true)->first()
+            : null;
+        if (! $account) {
+            throw ValidationException::withMessages(['items' => 'Selecciona una cuenta contable activa y de movimiento para el ajuste por redondeo.']);
+        }
     }
 
     /** Tipo de factura de compra (Compra / Gasto) usado la ultima vez con el proveedor; si es nuevo, el primero. */
@@ -254,7 +287,7 @@ class PurchaseInbox
         };
     }
 
-    /** Valor unitario y descuento (en valor) tal como vienen en la factura, para que el subtotal cuadre con el XML. */
+    /** Prepara el precio sin impuestos y el descuento para que el subtotal cuadre con el XML. */
     private function linePrice(array $l): array
     {
         $qty = (float) $l['quantity'];
@@ -262,6 +295,9 @@ class PurchaseInbox
             return [$l['price'], 0];
         }
         $gross = round($qty * $l['price'], 2);
+        if (! $l['has_discount'] && $l['tax'] > 0 && abs(round($gross - $l['subtotal'] - $l['tax'], 2)) <= 0.01) {
+            return [round($l['subtotal'] / $qty, 6), 0];
+        }
         if ($l['price'] <= 0 || $l['subtotal'] > $gross + 0.01) {
             return [round($l['subtotal'] / $qty, 6), 0];
         }
