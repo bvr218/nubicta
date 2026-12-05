@@ -270,7 +270,7 @@ function retax(row, taxId) {
 
 function pickItem(row, idx, item) {
     if (!item) return;
-    row.description = item.name ?? row.description;
+    if (!f.purchase || row.type !== 'Cuenta contable') row.description = item.name ?? row.description;
     row.prices = item.prices ?? null;
     row.unit = item.unit ?? '';
     row.tax_included = !!item.tax_included;
