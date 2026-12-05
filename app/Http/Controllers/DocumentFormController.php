@@ -205,6 +205,10 @@ class DocumentFormController extends Controller
             [$number, $name] = app(DocumentReverser::class)->prepareEdit($doc);
             app(Numbering::class)->reuse($number, $name);
             $result = $this->persist($request, $key);
+            if ($doc instanceof PurchaseDocument && $result[0] instanceof PurchaseDocument) {
+                DianInboxDocument::query()->where('purchase_document_id', $id)
+                    ->update(['purchase_document_id' => $result[0]->id]);
+            }
             Attachment::where('attachable_type', $type)->where('attachable_id', $id)
                 ->update(['attachable_type' => $result[0]::class, 'attachable_id' => $result[0]->id]);
 
