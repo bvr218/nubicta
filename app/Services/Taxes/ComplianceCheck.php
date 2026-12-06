@@ -19,7 +19,7 @@ class ComplianceCheck
     {
         $cid = CurrentCompany::id();
         $sales = DB::table('sales_documents')->where('company_id', $cid)->whereBetween('date', [$from, $to])->whereIn('type', ['FV', 'ND', 'NC'])
-            ->whereNull('annulled_at')->selectRaw("sum(case when type = 'NC' then -1 else 1 end * subtotal) base, sum(case when type = 'NC' then -1 else 1 end * tax_total) tax, count(*) n")->first();
+            ->whereNull('annulled_at')->selectRaw("sum(case when type = 'NC' then -1 else 1 end * subtotal) base")->first();
         // Comprobantes que solo trasladan saldo entre subcuentas (p. ej. el cierre de IVA): sus débitos y créditos en la cuenta se anulan.
         $transfers = fn (string $prefix) => DB::table('ledger_lines')->where('company_id', $cid)->whereBetween('date', [$from, $to])->where('account_code', 'like', "$prefix%")
             ->groupBy('document')->havingRaw('sum(debit) > 0 and sum(credit) > 0 and abs(sum(credit) - sum(debit)) < 1')->pluck('document');
@@ -28,8 +28,8 @@ class ComplianceCheck
             ->selectRaw("coalesce($expr, 0) v")->value('v');
         $income = $ledger('41', 'sum(credit) - sum(debit)');
         [$vatOut, $vatIn] = $this->vat($cid, $from, $to, $transfers(config('exogena.iva')));
-        $purchases = DB::table('purchase_documents')->where('company_id', $cid)->whereBetween('date', [$from, $to])->whereNull('annulled_at')
-            ->selectRaw("sum(case when type = 'NC' then -1 else 1 end * tax_total) tax, count(*) n")->first();
+        $salesVat = $this->documentVat($cid, $from, $to, false);
+        $purchaseVat = $this->documentVat($cid, $from, $to, true);
         $inbox = DB::table('dian_inbox_documents')->where('company_id', $cid)->whereBetween('issue_date', [$from, $to])->whereIn('document_class', ['FC', 'DS']);
         $inboxCount = (clone $inbox)->count();
         $unregistered = (clone $inbox)->whereNull('purchase_document_id')->orderBy('issue_date')
@@ -41,8 +41,8 @@ class ComplianceCheck
 
         $rows = [
             $this->row('Ingresos facturados (base de facturas y notas)', (float) $sales->base, $income, $num('ingresos'), 'Contabilidad: cuentas 41. Si no cuadra, revisa comprobantes manuales a ingresos o facturas sin contabilizar.'),
-            $this->row('IVA generado', (float) $sales->tax, $vatOut, $num('iva_generado'), 'Contabilidad: IVA de la cuenta 2408 que mueven las ventas (las notas crédito lo restan).'),
-            $this->row('IVA descontable', (float) $purchases->tax, $vatIn, $num('iva_descontable'), 'Documentos: IVA de las compras registradas. Contabilidad: IVA de la cuenta 2408 que mueven las compras.'),
+            $this->row('IVA generado', $salesVat, $vatOut, $num('iva_generado'), 'Documentos: impuestos de tipo IVA histórico; sin detalle se supone IVA el total de impuestos de la línea o del documento sin líneas. Contabilidad: IVA de la cuenta 2408 que mueven las ventas (las notas crédito lo restan).'),
+            $this->row('IVA descontable', $purchaseVat, $vatIn, $num('iva_descontable'), 'Documentos: impuestos de tipo IVA histórico; sin detalle se supone IVA el total de impuestos de la línea o del documento sin líneas. Contabilidad: IVA de la cuenta 2408 que mueven las compras.'),
             ['concept' => 'Facturas de proveedores que ve la DIAN', 'documents' => $inboxCount, 'ledger' => $inboxCount - count($unregistered), 'declared' => null,
                 'diff' => count($unregistered), 'ok' => ! $unregistered, 'note' => 'Documentos = recibidos en la Bandeja DIAN. Contabilidad = ya registrados como compra. La diferencia son facturas sin registrar: la DIAN sí las ve.'],
         ];
@@ -57,6 +57,29 @@ class ComplianceCheck
             'from' => $from, 'to' => $to, 'rows' => $rows, 'unregistered' => $unregistered, 'unreconciled' => $unreconciled, 'statements' => $statements,
             'declared' => (bool) $declared, 'alerts' => collect($rows)->where('ok', false)->count() + count($unreconciled) + ($statements ? 0 : 1),
         ];
+    }
+
+    private function documentVat(int $cid, string $from, string $to, bool $purchase): float
+    {
+        $prefix = $purchase ? 'purchase' : 'sales';
+        $documents = "{$prefix}_documents";
+        $items = "{$prefix}_document_items";
+        $taxes = "{$prefix}_document_item_taxes";
+        $documentId = "{$prefix}_document_id";
+        $itemId = "{$prefix}_document_item_id";
+        $filter = fn ($q) => $q->where('d.company_id', $cid)->whereBetween('d.date', [$from, $to])->whereNull('d.annulled_at')
+            ->when(! $purchase, fn ($q) => $q->whereIn('d.type', ['FV', 'ND', 'NC']));
+
+        $itemVat = $filter(DB::table("$items as i")->join("$documents as d", 'd.id', '=', "i.$documentId"))
+            ->leftJoin("$taxes as t", "t.$itemId", '=', 'i.id')
+            ->groupBy('i.id', "i.$documentId", 'i.tax_total')
+            ->selectRaw("i.$documentId document_id, case when count(t.id) = 0 then i.tax_total else sum(case when t.type = 'IVA' then t.value else 0 end) end iva");
+        $documentVat = DB::query()->fromSub($itemVat, 'item_vat')->groupBy('document_id')->selectRaw('document_id, sum(iva) iva');
+        $sign = $purchase ? "case when d.type in ('NC', 'NA') then -1 else 1 end" : "case when d.type = 'NC' then -1 else 1 end";
+
+        return (float) $filter(DB::table("$documents as d"))
+            ->leftJoinSub($documentVat, 'document_vat', 'document_vat.document_id', '=', 'd.id')
+            ->selectRaw("coalesce(sum(($sign) * coalesce(document_vat.iva, d.tax_total)), 0) iva")->value('iva');
     }
 
     /**
