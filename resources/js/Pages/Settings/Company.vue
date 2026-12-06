@@ -145,10 +145,13 @@ function submit() {
                 </div>
             </div>
             <div id="logo" class="s-row" :class="{ 'rounded ring-2 ring-primary': logoFocus }"><span>Logo para tus documentos</span>
-                <div class="flex items-center gap-3">
-                    <label class="cursor-pointer font-semibold text-primary">Cambiar logo <Icon icon="cloud" /><input type="file" accept="image/*" class="hidden" @change="onLogo" /></label>
-                    <span class="text-ink-soft">Se mostrará en los diferentes documentos y facturas</span>
-                    <img v-if="preview" :src="preview" alt="Logo" class="h-[28px] object-contain" />
+                <div>
+                    <div class="flex items-center gap-3">
+                        <label class="cursor-pointer font-semibold text-primary">Cambiar logo <Icon icon="cloud" /><input type="file" accept="image/*" class="hidden" :aria-invalid="!!form.errors.logo" @change="onLogo" /></label>
+                        <span class="text-ink-soft">Se mostrará en los diferentes documentos y facturas</span>
+                        <img v-if="preview" :src="preview" alt="Logo" class="h-[28px] object-contain" />
+                    </div>
+                    <p v-if="form.errors.logo" class="s-error" role="alert">{{ form.errors.logo }}</p>
                 </div>
             </div>
             <div class="s-row"><span>Departamento</span>

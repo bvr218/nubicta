@@ -116,7 +116,7 @@ class DocumentLocator
             $movements = $movements->map(fn ($m) => [...$m, 'unit_cost' => null]);
         }
 
-        return $header + $body + [
+        return $header + ($doc instanceof SalesDocument && $doc->type === 'CT' ? $doc->quotationTexts() : []) + $body + [
             'ledger' => $seeLedger ? $ledger : [], 'show_ledger' => $seeLedger, 'show_costs' => $seeCosts, 'movements' => $movements,
             'blocker' => $reverser->blocker($doc),
             'editable' => DocumentReverser::formKey($doc) !== null && $reverser->blocker($doc, true) === null,
@@ -154,10 +154,12 @@ class DocumentLocator
                 'code' => $i->code, 'description' => $i->description, 'role' => $i->role ?? null, 'tax_code' => $i->tax_code ?? null,
                 'quantity' => (float) $i->quantity, 'price' => (float) $i->price,
                 'discount' => (float) $i->discount, 'subtotal' => (float) $i->subtotal, 'tax_total' => (float) $i->tax_total, 'total' => (float) $i->total,
+                'discount_percent' => TradeRegistrar::discountPercent((float) $i->quantity, (float) $i->price, (float) $i->discount),
                 'taxes' => ($taxes[$i->id] ?? collect())->map(fn ($t) => "{$t->name} ".number_format((float) $t->value, 2))->implode(', '),
                 'unit' => $units[$i->product_id] ?? null, 'warehouse' => $warehouses[$i->warehouse_id] ?? null,
                 'charge_rate' => (float) (($taxes[$i->id] ?? collect())->first(fn ($t) => ! in_array($t->type, Tax::WITHHOLDINGS, true))?->percentage ?? $i->tax_percentage ?? 0),
                 'withholding_rate' => (float) (($taxes[$i->id] ?? collect())->first(fn ($t) => in_array($t->type, Tax::WITHHOLDINGS, true))?->percentage ?? 0),
+                'withholding_percent' => Tax::percent(($withholding = ($taxes[$i->id] ?? collect())->first(fn ($t) => in_array($t->type, Tax::WITHHOLDINGS, true)))?->type, $withholding?->percentage),
             ]),
             'tax_lines' => $lineTaxes->groupBy('name')->map(fn ($g, $name) => ['name' => $name, 'rate' => (float) $g->first()->percentage, 'value' => (float) $g->sum('value')])->sortByDesc('rate')->values(),
             'withholding_lines' => $taxes->flatten(1)->filter(fn ($t) => in_array($t->type ?? null, Tax::WITHHOLDINGS, true))->groupBy('name')
@@ -432,6 +434,9 @@ class DocumentLocator
         if ($sales) {
             $out += ['seller_id' => $doc->seller_id, 'reason' => $doc->reason ?? '', 'person_id' => $doc->contact_person_id, 'price_list_id' => $doc->price_list_id];
             $out['summary_retentions'] = (object) DB::table('sales_document_retentions')->where('sales_document_id', $doc->id)->whereNotNull('tax_id')->pluck('tax_id', 'type')->all();
+            if ($doc->type === 'CT') {
+                $out = [...$out, ...$doc->quotationTexts(), 'observations' => ''];
+            }
         } else {
             $out += ['supplier_prefix' => $doc->supplier_prefix ?? '', 'supplier_number' => $doc->supplier_number ?? ''];
             $retentions = DB::table('purchase_document_retentions')->where('purchase_document_id', $doc->id)->get();

@@ -7,7 +7,11 @@ composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader -
 npm ci --silent
 npm run build --silent
 php artisan migrate --force
-php artisan storage:link -q 2>/dev/null || true
+if [ -e public/storage ] && [ ! -L public/storage ]; then
+    echo "public/storage existe y no es un enlace simbólico" >&2
+    exit 1
+fi
+ln -sfn ../storage/app/public public/storage
 php artisan optimize:clear -q
 php artisan optimize -q
 chown -R www-data:www-data storage bootstrap/cache

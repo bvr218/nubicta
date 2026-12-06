@@ -40,6 +40,32 @@ class SalesDocument extends Model
         ];
     }
 
+    public function quotationTexts(): array
+    {
+        $text = (string) $this->observations;
+        $legacy = ! str_contains($text, '|');
+        [$header, $terms] = $legacy ? ['', $text] : explode('|', $text, 2);
+
+        return [
+            'header_text' => $header,
+            'footer_text' => $terms,
+            'quote_legacy_text' => $legacy && filled($text),
+        ];
+    }
+
+    public static function encodeQuotationTexts(string $header, string $terms): string
+    {
+        return str_replace('|', '｜', $header).'|'.str_replace('|', '｜', $terms);
+    }
+
+    public function quotationObservations(): ?string
+    {
+        $texts = $this->quotationTexts();
+        $parts = array_filter([$texts['header_text'], $texts['footer_text']], fn ($text) => filled($text));
+
+        return $parts ? implode("\n", $parts) : null;
+    }
+
     public function contact(): BelongsTo
     {
         return $this->belongsTo(Contact::class);

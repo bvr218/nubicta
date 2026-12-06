@@ -28,7 +28,7 @@ const blankItem = () => ({ type: 'Producto', item_id: null, label: '', descripti
 const blankPrincipal = () => ({ contact_id: null, label: '', identificacion: '', dv: '', nombre: '', ciudad: '', codigo_ciudad: '', regimen: '', correo: '', direccion: '', logo_url: '', telefono: '', whatsapp: '', sitio: '', atencion: '', cuentas: '' });
 const blankPayment = () => ({ method_id: null, label: '', value: 0, range: '0', due_date: null });
 const defaultType = props.docTypes.length === 1 || !f.purchase ? ((f.dian_reason && props.docTypes.find((t) => t.electronic)) || props.docTypes[0])?.id ?? null : null;
-const { import_tax_warnings: importTaxWarnings = [], ...initial } = props.initial ?? {};
+const { import_tax_warnings: importTaxWarnings = [], quote_legacy_text: quoteLegacyText = false, ...initial } = props.initial ?? {};
 
 const doc = useForm({
     action: '',
@@ -73,6 +73,8 @@ const advanceBalanceError = ref('');
 const editNumber = ref(false);
 const attachment = ref(null);
 const editing = ref(0);
+const priceEdit = ref(null);
+const typedPrices = new WeakMap();
 const sellerOptions = computed(() => props.sellers.map((s) => ({ id: s.id, label: s.name })));
 const sellerLabel = ref(props.sellers.find((s) => s.id === doc.seller_id)?.name ?? '');
 const percentDiscount = computed(() => !f.purchase || doc.checks['Descuento en porcentaje']);
@@ -80,10 +82,19 @@ const taxIncluded = computed(() => !!(doc.checks['IVA / Impoconsumo incluido'] |
 const currentType = computed(() => props.docTypes.find((d) => d.id === doc.document_type));
 const partyLabel = computed(() => (f.party === 'proveedor' ? (f.related || f.classic ? 'Proveedor' : 'Proveedores') : (['RM', 'ND'].includes(f.doc) ? 'Clientes' : 'Cliente')));
 const taxById = (id, list) => list.find((t) => t.id === id);
+const baseUnitPrice = (price, row) => {
+    const charge = row.tax_code === 'ZZ' ? null : taxById(row.tax_id, props.charges);
+    return Math.round((Number(price || 0) / (1 + rateOf(charge)) + Number.EPSILON) * 1e6) / 1e6;
+};
+const shownUnitPrice = (row) => priceEdit.value?.row === row && priceEdit.value.changed
+    ? row.price
+    : (taxIncluded.value ? baseUnitPrice(row.price, row) : row.price);
 
 const mandateDoc = computed(() => !f.purchase && (f.doc === 'FV' || f.doc === 'NC'));
 function lineCalc(i) {
-    const gross = Number(i.quantity || 0) * Number(i.price || 0);
+    const price = priceEdit.value?.row === i && priceEdit.value.changed && !taxIncluded.value
+        ? baseUnitPrice(i.price, i) : Number(i.price || 0);
+    const gross = Number(i.quantity || 0) * price;
     const disc = percentDiscount.value ? (gross * Number(i.discount || 0)) / 100 : Number(i.discount || 0);
     if (i.tax_code === 'ZZ') {
         const net = gross - disc;
@@ -266,7 +277,8 @@ function netPrice(price, taxId, included) {
 
 /* Si el producto trae el IVA en el precio y se cambia el impuesto de la linea, la base se recalcula desde el precio de lista. */
 function retax(row, taxId) {
-    if (row.tax_included && row.list_price) row.price = netPrice(row.list_price, taxId, true);
+    if (typedPrices.has(row)) row.price = netPrice(typedPrices.get(row), taxId, true);
+    else if (row.tax_included && row.list_price) row.price = netPrice(row.list_price, taxId, true);
 }
 
 function pickItem(row, idx, item) {
@@ -277,9 +289,13 @@ function pickItem(row, idx, item) {
     row.tax_included = !!item.tax_included;
     row.stock = item.stock ?? null;
     row.stock_control = !!item.stock_control;
-    if (item.tax_id && !(f.purchase && row.tax_id)) row.tax_id = item.tax_id;
+    if (item.tax_id && !(f.purchase && row.tax_id)) {
+        if (typedPrices.has(row)) retax(row, item.tax_id);
+        row.tax_id = item.tax_id;
+    }
     if (item.withholding_id && props.withholdings.some((w) => w.id === item.withholding_id && w.type === 'Retefuente')) row.withholding_id = item.withholding_id;
     if (!f.purchase && item.price !== undefined && Number(item.price) > 0) {
+        typedPrices.delete(row);
         row.list_price = Number(item.price);
         row.price = netPrice(item.price, row.tax_id, item.tax_included);
     }
@@ -290,21 +306,32 @@ function pickItem(row, idx, item) {
 const priceMenu = ref(null);
 const priceOptions = (row) => Object.entries(row.prices ?? {}).map(([listId, value]) => ({ name: props.priceLists.find((l) => l.id === Number(listId))?.name ?? 'Lista', value }));
 function pickPrice(row, value) {
+    typedPrices.delete(row);
     row.list_price = Number(value);
     row.price = netPrice(value, row.tax_id, row.tax_included);
     priceMenu.value = null;
 }
 
-/* Valor digitado a mano en un producto con impuesto incluido: al salir del campo se deja la base, igual que el precio de lista. */
-function typedPrice(row) {
-    if (!row.tax_included || row.list_price) return;
-    row.list_price = Number(row.price);
-    row.price = netPrice(row.price, row.tax_id, true);
+function updateTypedPrice(row, value) {
+    row.price = value;
+    row.list_price = null;
+    priceEdit.value = { row, changed: true };
+}
+
+function finishPriceEdit() {
+    if (!priceEdit.value) return;
+    const { row, changed } = priceEdit.value;
+    if (changed) {
+        typedPrices.set(row, Number(row.price));
+        if (!taxIncluded.value) row.price = baseUnitPrice(row.price, row);
+    }
+    priceEdit.value = null;
 }
 
 /* Al hacer clic fuera de la linea en edicion (y fuera de sus listas), se vuelve a mostrar como texto. */
 function leaveRows(e) {
     if (editing.value < 0 || taxModal.value || e.target.closest('[data-docsearch-list], [data-edit-row]')) return;
+    finishPriceEdit();
     editing.value = -1;
     priceMenu.value = null;
 }
@@ -314,6 +341,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', leaveRows));
 function setZz(row, on) {
     row.tax_code = on ? 'ZZ' : null;
     if (on) {
+        retax(row, null);
         row.tax_id = null;
         row.withholding_id = null;
     }
@@ -376,6 +404,7 @@ const shortages = computed(() => doc.items.filter(shortOf).filter((r, i, all) =>
     .map((r) => `${r.label}${r.description ? ' - ' + r.description : ''}: disponible ${money(r.stock)}, solicitado ${money(requested.value[r.item_id])}`));
 
 async function submit(action) {
+    finishPriceEdit();
     if (shortages.value.length && !(await confirmDialog('Productos sin saldo suficiente:\n' + shortages.value.join('\n') + '\n\nEl inventario quedará en negativo. ¿Deseas continuar?'))) {
         return;
     }
@@ -596,6 +625,7 @@ async function submit(action) {
 
             <div v-if="f.header_text" class="mt-[18px]">
                 <p class="text-[15px] font-bold text-ink">{{ f.header_text }}</p>
+                <p v-if="quoteLegacyText" class="mt-[4px] text-sm text-muted">El texto de esta cotización anterior se cargó completo en Condiciones Comerciales. Puedes separar el encabezado manualmente.</p>
                 <textarea v-model="doc.header_text" rows="3" class="doc-input mt-[4px] h-auto py-[4px]" />
             </div>
 
@@ -618,7 +648,7 @@ async function submit(action) {
                                 <th class="w-[60px] text-center">{{ f.classic ? 'Imp Retención' : 'Impuesto Retención' }}</th>
                             </template>
                             <th v-else class="w-[120px] text-center">Impuestos</th>
-                            <th class="w-[90px] text-right">{{ f.classic ? 'Valor' : 'Valor Total' }}</th>
+                            <th class="w-[90px] text-right">Valor Total</th>
                             <th class="w-[20px]"></th>
                         </tr>
                     </thead>
@@ -635,9 +665,14 @@ async function submit(action) {
                                     {{ money(row.quantity) }}
                                     <div v-if="shortOf(row)" class="whitespace-nowrap text-[10px] font-normal">Sin saldo (disp. {{ money(row.stock) }})</div>
                                 </td>
-                                <td data-label="Valor unitario" class="text-right">{{ money(taxIncluded ? Number(row.price) / (1 + rateOf(lineCalc(row).charge)) : row.price) }}</td>
+                                <td data-label="Valor unitario" class="text-right">{{ money(shownUnitPrice(row)) }}</td>
                                 <td data-label="Descuento" class="text-right">{{ money(row.discount) }}</td>
-                                <td data-label="Impuestos">{{ [taxLabel(row), taxById(row.withholding_id, withholdings)?.name].filter((x) => x && x !== '0').join(', ') }}</td>
+                                <template v-if="f.item_taxes">
+                                    <td data-label="Impuesto cargo">{{ taxLabel(row) }}</td>
+                                    <td v-if="f.classic" data-label="Vr. + cargos" class="text-right">{{ money(Number(row.quantity) ? (lineCalc(row).base + lineCalc(row).tax) / Number(row.quantity) : 0) }}</td>
+                                    <td data-label="Impuesto retención">{{ taxById(row.withholding_id, withholdings)?.name ?? '' }}</td>
+                                </template>
+                                <td v-else data-label="Impuestos">{{ [taxLabel(row), taxById(row.withholding_id, withholdings)?.name].filter((x) => x && x !== '0').join(', ') }}</td>
                                 <td data-label="Valor total" class="text-right font-semibold">{{ money(lineCalc(row).base + lineCalc(row).tax) }}</td>
                                 <td class="dc-del text-center"><button type="button" class="text-[12px] text-[#e57373]" title="Eliminar" @click.stop="removeItem(idx)"><Icon icon="trash-can" /></button></td>
                             </tr>
@@ -667,7 +702,7 @@ async function submit(action) {
                                 </td>
                                 <td data-label="Valor unitario">
                                     <div class="relative flex">
-                                        <NumInput v-model="row.price" :class="{ req: f.purchase }" @update:model-value="row.list_price = null" @change="typedPrice(row)" />
+                                        <NumInput :model-value="shownUnitPrice(row)" preserve-input :class="{ req: f.purchase }" @focus="priceEdit = { row, changed: false }" @update:model-value="(value) => updateTypedPrice(row, value)" @blur="finishPriceEdit" />
                                         <button v-if="sale && priceOptions(row).length > 1" type="button" class="w-[14px] border border-l-0 border-[#ccc] text-[8px]" title="Listas de precios" @click="priceMenu = priceMenu === idx ? null : idx"><Icon icon="chevron-down" /></button>
                                         <ul v-if="priceMenu === idx" class="absolute right-0 top-[26px] z-30 min-w-[180px] border border-[#ccc] bg-white text-[11px] shadow-lg">
                                             <li v-for="o in priceOptions(row)" :key="o.name"><button type="button" class="flex w-full justify-between gap-[10px] px-[8px] py-[3px] hover:bg-[#f2f2f2]" @click="pickPrice(row, o.value)"><span>{{ o.name }}</span><span>{{ money(o.value) }}</span></button></li>
@@ -680,7 +715,7 @@ async function submit(action) {
                                         <select v-model="row.tax_id" class="doc-input px-[1px]" :disabled="row.tax_code === 'ZZ'" @change="retax(row, row.tax_id)"><option :value="null"></option><option v-for="t in itemCharges" :key="t.id" :value="t.id">{{ t.name }}</option></select>
                                         <label v-if="mandateDoc" class="mt-[2px] flex items-center gap-[2px] text-[10px]"><input type="checkbox" :checked="row.tax_code === 'ZZ'" @change="setZz(row, $event.target.checked)" /> No aplica (ZZ)</label>
                                     </td>
-                                    <td v-if="f.classic" data-label="Vr. + cargos"><input :value="money(lineCalc(row).base + lineCalc(row).tax)" readonly class="doc-input doc-num bg-[#f2f2f2]" /></td>
+                                    <td v-if="f.classic" data-label="Vr. + cargos"><input :value="money(Number(row.quantity) ? (lineCalc(row).base + lineCalc(row).tax) / Number(row.quantity) : 0)" readonly class="doc-input doc-num bg-[#f2f2f2]" /></td>
                                     <td data-label="Impuesto retención"><select v-model="row.withholding_id" class="doc-input px-[1px]" :disabled="row.tax_code === 'ZZ'"><option :value="null"></option><option v-for="t in itemWithholdings" :key="t.id" :value="t.id">{{ t.name }}</option></select></td>
                                 </template>
                                 <td v-else data-label="Impuestos">
@@ -690,7 +725,7 @@ async function submit(action) {
                                         <label v-if="mandateDoc" class="flex items-center gap-[2px] text-[10px]"><input type="checkbox" :checked="row.tax_code === 'ZZ'" @change="setZz(row, $event.target.checked)" /> ZZ</label>
                                     </div>
                                 </td>
-                                <td data-label="Valor total"><input :value="row.item_id || row.free || !sale ? money(sale ? lineCalc(row).base + lineCalc(row).tax : lineCalc(row).base) : ''" readonly class="doc-input doc-num" /></td>
+                                <td data-label="Valor total"><input :value="row.item_id || row.free || !sale || Number(row.price) || (priceEdit?.row === row && priceEdit.changed) ? money(lineCalc(row).base + lineCalc(row).tax) : ''" readonly class="doc-input doc-num" /></td>
                                 <td v-if="f.classic" class="dc-del pt-[3px] text-center"><button v-if="idx === doc.items.length - 1" type="button" class="h-[18px] w-[18px] border border-[#999] bg-[#f4f4f4] text-[9px]" title="Agregar línea" @click="doc.items.push(blankItem())"><Icon icon="plus" /></button>
                                     <button v-else type="button" class="text-[12px] text-[#e57373]" title="Eliminar" @click="removeItem(idx)"><Icon icon="trash-can" /></button></td>
                                 <td v-else class="dc-del pt-[5px] text-center"><button type="button" class="text-[12px] text-[#e57373]" title="Eliminar" @click="removeItem(idx)"><Icon icon="trash-can" /></button></td>

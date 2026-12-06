@@ -4,7 +4,9 @@ const props = defineProps({ doc: Object, company: Object });
 const d = props.doc;
 const c = props.company ?? {};
 const money = (v) => Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const unitPrice = (v) => Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 });
 const qty = (v) => Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+const rate = (v) => `${Number(v || 0).toLocaleString('en-US', { maximumFractionDigits: 6 })} %`;
 const dots = (v) => String(v ?? '').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 const nit = (id, dv) => (id ? dots(id) + (dv !== null && dv !== undefined && dv !== '' ? `-${dv}` : '') : '');
 const title = { CT: 'Cotización', RM: 'Remisión' }[d.type] ?? d.type_name;
@@ -36,12 +38,15 @@ const maker = d.source === 'siigo' ? 'Elaborado por Siigo S.A.S Nit: 830.048.145
             </div>
         </header>
         <p v-if="d.status === 'annulled'" class="annul">DOCUMENTO ANULADO</p>
+        <p v-if="d.type === 'CT' && d.header_text" class="quote-header">{{ d.header_text }}</p>
 
-        <table class="items">
-            <thead><tr><th class="w-i">Ítem</th><th>Descripción</th><th class="w-q">Cantidad</th><th class="w-t">Vr. Total</th></tr></thead>
+        <table class="items" :class="{ quote: d.type === 'CT' }">
+            <thead><tr><th class="w-i">Ítem</th><th>Descripción</th><th class="w-q">Cantidad</th><template v-if="d.type === 'CT'"><th>Valor Unitario<br>(sin impuesto)</th><th>%Dcto</th><th>%Impuesto</th><th>%Retención</th></template><th class="w-t">Vr. Total</th></tr></thead>
             <tbody>
                 <tr v-for="(i, k) in d.items" :key="k">
-                    <td class="c">{{ k + 1 }}</td><td>{{ i.description }}</td><td class="r">{{ qty(i.quantity) }}</td><td class="r">{{ money(i.total) }}</td>
+                    <td class="c">{{ k + 1 }}</td><td>{{ i.description }}</td><td class="r">{{ qty(i.quantity) }}</td>
+                    <template v-if="d.type === 'CT'"><td class="r">{{ unitPrice(i.price) }}</td><td class="r">{{ rate(i.discount_percent) }}</td><td class="r">{{ rate(i.charge_rate) }}</td><td class="r">{{ rate(i.withholding_percent) }}</td></template>
+                    <td class="r">{{ money(i.total) }}</td>
                 </tr>
             </tbody>
         </table>
@@ -55,7 +60,7 @@ const maker = d.source === 'siigo' ? 'Elaborado por Siigo S.A.S Nit: 830.048.145
             <tr class="total"><th>Total a Pagar</th><td>{{ money(d.totals.total) }}</td></tr>
         </table>
 
-        <p v-if="d.observations" class="obs">{{ d.observations }}</p>
+        <p v-if="d.type === 'CT' ? d.footer_text : d.observations" class="obs">{{ d.type === 'CT' ? d.footer_text : d.observations }}</p>
         <footer v-if="d.seller_info" class="sign">
             <b>{{ d.seller_info.name }}</b>
             <p>{{ d.seller_info.email }}</p>
@@ -85,6 +90,8 @@ const maker = d.source === 'siigo' ? 'Elaborado por Siigo S.A.S Nit: 830.048.145
 .items td { padding: 4px; border-left: 1px solid #ccc; border-right: 1px solid #ccc; }
 .items tbody tr:nth-child(even) { background: #f3f3f3; }
 .w-i { width: 120px; } .w-q { width: 210px; } .w-t { width: 260px; }
+.quote .w-i { width: 40px; } .quote .w-q { width: 75px; } .quote .w-t { width: 110px; }
+.quote-header { margin: 0 0 12px; white-space: pre-line; }
 .c { text-align: center; } .r { text-align: right; }
 .sums { margin: 14px 0 0 auto; width: 300px; border-collapse: collapse; font-size: 10px; }
 .sums th { text-align: right; font-weight: bold; padding: 5px 16px 5px 4px; width: 160px; }
