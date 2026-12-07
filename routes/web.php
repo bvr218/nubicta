@@ -43,6 +43,11 @@ Route::middleware('guest')->group(function () {
 
 Route::middleware('auth')->group(function () {
     Route::post('/logout', [LoginController::class, 'destroy'])->name('logout');
+
+    // "Pedir permiso": solicita al administrador que active un permiso. Sin can:, cualquier usuario puede pedir.
+    // throttle evita que un usuario inunde de correos a los administradores.
+    Route::post('/permisos/solicitar', [\App\Http\Controllers\PermissionRequestController::class, 'store'])->middleware('throttle:20,1');
+    Route::get('/permisos/explicar', [\App\Http\Controllers\PermissionRequestController::class, 'explain']);
     Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
     Route::get('/inicio/indicadores', [\App\Http\Controllers\IndicatorsController::class, 'index']);
     Route::get('/inicio/habilitaciones', [\App\Http\Controllers\IndicatorsController::class, 'enablement']);

@@ -2,12 +2,20 @@
 import { ref } from 'vue';
 import { Link } from '@inertiajs/vue3';
 import { onClickOutside } from '../../composables/clickOutside';
+import { usePermissions } from '../../composables/usePermissions';
 
 defineProps({ menu: { type: Object, required: true } });
 const emit = defineEmits(['close']);
 
 const panel = ref(null);
 onClickOutside(panel, () => emit('close'));
+
+const { requestPermission } = usePermissions();
+
+function pedir(item) {
+    emit('close');
+    requestPermission(item.permission);
+}
 </script>
 
 <template>
@@ -22,9 +30,19 @@ onClickOutside(panel, () => emit('close'));
             <h4 class="mb-[12px] text-[14px] font-bold text-ink">{{ column }}</h4>
             <ul class="flex flex-col gap-[9px]">
                 <li v-for="item in items" :key="item.url">
-                    <Link :href="item.url" class="text-[13px] text-ink-soft hover:text-primary" @click="emit('close')">
+                    <Link v-if="item.allowed !== false" :href="item.url" class="text-[13px] text-ink-soft hover:text-primary" @click="emit('close')">
                         {{ item.label }}
                     </Link>
+                    <button
+                        v-else
+                        type="button"
+                        class="flex items-center gap-[6px] text-left text-[13px] text-muted hover:text-primary"
+                        title="No tienes permiso para esta acción"
+                        @click="pedir(item)"
+                    >
+                        {{ item.label }}
+                        <Icon icon="lock" class="text-[10px]" />
+                    </button>
                 </li>
             </ul>
         </div>
