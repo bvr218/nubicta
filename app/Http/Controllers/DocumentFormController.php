@@ -140,6 +140,10 @@ class DocumentFormController extends Controller
         if (isset($sources[$key]) && ($src = \App\Models\SalesDocument::query()->whereIn('type', $sources[$key])->where('status', '!=', 'annulled')->find($request->integer('desde')))) {
             $initial = collect(DocumentLocator::payload($src))->except(['document_type', 'date', 'related_id', 'related_label', 'payments', 'credit', 'due_date'])->all()
                 + ['date' => now()->toDateString(), 'source_id' => $src->id];
+            if ($src->type === 'CT') {
+                $initial['observations'] = $src->quotationObservations() ?? '';
+                unset($initial['header_text'], $initial['footer_text'], $initial['quote_legacy_text']);
+            }
         }
                 if ($key === 'contabilidad/comprobantes/crear' && in_array($request->input('cruce'), ['compras', 'ventas'], true) && $request->integer('tercero')) {
             $lines = app(\App\Services\Documents\AdvanceCrossing::class)->journalLines($request->input('cruce'), $request->integer('tercero'));
@@ -205,6 +209,10 @@ class DocumentFormController extends Controller
             [$number, $name] = app(DocumentReverser::class)->prepareEdit($doc);
             app(Numbering::class)->reuse($number, $name);
             $result = $this->persist($request, $key);
+            if ($doc instanceof PurchaseDocument && $result[0] instanceof PurchaseDocument) {
+                DianInboxDocument::query()->where('purchase_document_id', $id)
+                    ->update(['purchase_document_id' => $result[0]->id]);
+            }
             Attachment::where('attachable_type', $type)->where('attachable_id', $id)
                 ->update(['attachable_type' => $result[0]::class, 'attachable_id' => $result[0]->id]);
 
@@ -309,6 +317,13 @@ class DocumentFormController extends Controller
             $inbox = DianInboxDocument::query()->where('status', 'Pendiente')->find((int) $request->input('inbox_id'));
             if (! $inbox || $inbox->document_class !== ($form['doc'] ?? null) || ! app(PurchaseInbox::class)->canCause($inbox)) {
                 throw ValidationException::withMessages(['items' => 'El documento DIAN ya fue causado o todavía no se puede causar.']);
+            }
+        }
+        if ($inbox) {
+            foreach ((array) $request->input('items', []) as $line) {
+                if (! empty($line['is_rounding'])) {
+                    app(PurchaseInbox::class)->validateRoundingAccount($line['account_id'] ?? null);
+                }
             }
         }
         $this->validateLines($request, $form);

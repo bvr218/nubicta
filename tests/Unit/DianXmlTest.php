@@ -48,6 +48,78 @@ class DianXmlTest extends TestCase
         $this->assertNull(SupplierInvoiceParser::documentClass('Invoice', '02'));
     }
 
+    public function test_supplier_invoice_price_is_normalized_by_price_base_quantity(): void
+    {
+        $xml = <<<'XML'
+        <Invoice xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2">
+            <cbc:InvoiceTypeCode>01</cbc:InvoiceTypeCode>
+            <cac:InvoiceLine><cbc:InvoicedQuantity>3</cbc:InvoicedQuantity><cbc:LineExtensionAmount>34444.44</cbc:LineExtensionAmount><cac:TaxTotal><cac:TaxSubtotal><cac:TaxCategory><cbc:Percent>8</cbc:Percent><cac:TaxScheme><cbc:ID>04</cbc:ID></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal></cac:TaxTotal><cac:Price><cbc:PriceAmount>37200</cbc:PriceAmount><cbc:BaseQuantity>3</cbc:BaseQuantity></cac:Price></cac:InvoiceLine>
+            <cac:InvoiceLine><cbc:InvoicedQuantity>4</cbc:InvoicedQuantity><cbc:LineExtensionAmount>360</cbc:LineExtensionAmount><cac:Price><cbc:PriceAmount>100</cbc:PriceAmount></cac:Price></cac:InvoiceLine>
+            <cac:InvoiceLine><cbc:InvoicedQuantity>2</cbc:InvoicedQuantity><cac:Price><cbc:PriceAmount>50</cbc:PriceAmount><cbc:BaseQuantity>0.5</cbc:BaseQuantity></cac:Price></cac:InvoiceLine>
+        </Invoice>
+        XML;
+
+        $lines = (new SupplierInvoiceParser)->parse($xml)['lines'];
+
+        $this->assertSame(12400.0, $lines[0]['price']);
+        $this->assertSame('04', $lines[0]['tax_scheme']);
+        $this->assertSame(100.0, $lines[1]['price']);
+        $this->assertSame(100.0, $lines[2]['price']);
+    }
+
+    public function test_supplier_invoice_rejects_nonpositive_price_base_quantity(): void
+    {
+        $xml = <<<'XML'
+        <Invoice xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2">
+            <cbc:InvoiceTypeCode>01</cbc:InvoiceTypeCode>
+            <cac:InvoiceLine><cac:Price><cbc:PriceAmount>100</cbc:PriceAmount><cbc:BaseQuantity>0</cbc:BaseQuantity></cac:Price></cac:InvoiceLine>
+        </Invoice>
+        XML;
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('La cantidad base del precio debe ser mayor que cero.');
+        (new SupplierInvoiceParser)->parse($xml);
+    }
+
+    public function test_supplier_invoice_detects_explicit_line_and_price_discounts(): void
+    {
+        $xml = <<<'XML'
+        <Invoice xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2">
+            <cbc:InvoiceTypeCode>01</cbc:InvoiceTypeCode>
+            <cac:InvoiceLine><cac:AllowanceCharge><cbc:ChargeIndicator>false</cbc:ChargeIndicator></cac:AllowanceCharge></cac:InvoiceLine>
+            <cac:InvoiceLine><cac:Price><cac:AllowanceCharge><cbc:ChargeIndicator>0</cbc:ChargeIndicator></cac:AllowanceCharge></cac:Price></cac:InvoiceLine>
+            <cac:InvoiceLine><cac:AllowanceCharge><cbc:ChargeIndicator>true</cbc:ChargeIndicator></cac:AllowanceCharge></cac:InvoiceLine>
+        </Invoice>
+        XML;
+
+        $lines = (new SupplierInvoiceParser)->parse($xml)['lines'];
+
+        $this->assertSame([true, true, false], array_column($lines, 'has_discount'));
+    }
+
+    public function test_supplier_invoice_reads_signed_payable_rounding(): void
+    {
+        $parser = new SupplierInvoiceParser;
+        $template = '<Invoice xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"><cbc:InvoiceTypeCode>01</cbc:InvoiceTypeCode><cac:LegalMonetaryTotal>%s</cac:LegalMonetaryTotal></Invoice>';
+
+        foreach (['1.07' => 1.07, '-0.50' => -0.5, '0.00' => 0.0] as $value => $expected) {
+            $xml = sprintf($template, "<cbc:PayableRoundingAmount>$value</cbc:PayableRoundingAmount>");
+            $this->assertSame($expected, $parser->parse($xml)['totals']['rounding']);
+        }
+        $this->assertSame(0.0, $parser->parse(sprintf($template, ''))['totals']['rounding']);
+    }
+
+    public function test_supplier_invoice_rejects_rounding_with_fractional_cents(): void
+    {
+        $xml = <<<'XML'
+        <Invoice xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2">
+            <cbc:InvoiceTypeCode>01</cbc:InvoiceTypeCode><cac:LegalMonetaryTotal><cbc:PayableRoundingAmount>0.001</cbc:PayableRoundingAmount></cac:LegalMonetaryTotal>
+        </Invoice>
+        XML;
+        $this->expectException(\RuntimeException::class);
+        (new SupplierInvoiceParser)->parse($xml);
+    }
+
     public function test_invoice_ubl_has_dian_structure(): void
     {
         $built = (new UblBuilder)->build($this->invoice());

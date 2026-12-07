@@ -278,7 +278,14 @@ class TradeRegistrar
             'subtotal' => $calc['subtotal'], 'discount' => $calc['discount'], 'tax_total' => $calc['tax_total'],
             'withholding_total' => $calc['withholding_total'], 'total' => $calc['total'],
             'balance' => $kind === 'NC' || ! in_array($kind, ['FV', 'ND'], true) ? 0 : $credit,
-            'observations' => trim(implode("\n", array_filter([$data['header_text'] ?? null, $data['observations'] ?? null, $data['footer_text'] ?? null]))) ?: null,
+            'observations' => $kind === 'CT'
+                ? SalesDocument::encodeQuotationTexts(
+                    (string) ($data['header_text'] ?? ''),
+                    filled($data['observations'] ?? null)
+                        ? implode("\n", array_filter([$data['observations'], $data['footer_text'] ?? null], fn ($text) => filled($text)))
+                        : (string) ($data['footer_text'] ?? '')
+                )
+                : (trim(implode("\n", array_filter([$data['header_text'] ?? null, $data['observations'] ?? null, $data['footer_text'] ?? null]))) ?: null),
             'status' => 'issued', 'dian_status' => $type->isElectronic() ? 'Draft' : null, 'mail_status' => 'not_sent', 'created_by' => Auth::id(),
         ]);
 

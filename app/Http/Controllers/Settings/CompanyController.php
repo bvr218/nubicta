@@ -9,6 +9,7 @@ use App\Support\ColombianNit;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -84,7 +85,11 @@ class CompanyController extends Controller
         $data['dv'] = ColombianNit::verificationDigit($data['nit']);
 
         if ($request->hasFile('logo')) {
-            $data['logo_path'] = $request->file('logo')->store('logos', 'public');
+            $path = $request->file('logo')->store('logos', 'public');
+            if ($path === false) {
+                throw ValidationException::withMessages(['logo' => 'No se pudo guardar el logo. Verifica los permisos de almacenamiento e intenta nuevamente.']);
+            }
+            $data['logo_path'] = $path;
         }
         unset($data['logo']);
 

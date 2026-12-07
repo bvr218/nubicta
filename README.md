@@ -72,7 +72,7 @@ Edita `.env` con la base de datos, Redis, el correo y los datos iniciales (`ERP_
 
 ```bash
 php artisan migrate --seed      # crea la empresa, el PUC y el usuario administrador (la contraseña sale en la consola)
-php artisan storage:link
+ln -s ../storage/app/public public/storage # enlace relativo, compartido por PHP y el servidor web
 php artisan horizon             # colas: envíos a la DIAN, correos, importaciones
 php artisan schedule:work       # facturas recurrentes y gestión de cobro (o un cron con schedule:run)
 ```

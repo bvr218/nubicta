@@ -103,6 +103,60 @@ class ComplianceTest extends TestCase
         $this->assertEquals(-40000, $r['rows'][1]['diff']);
     }
 
+    public function test_period_check_uses_historical_line_vat_and_fallbacks(): void
+    {
+        $contact = $this->contact('800000004', 'Proveedor y cliente');
+        $otherCompany = Company::create(['nit' => '900123457', 'dv' => '1', 'business_name' => 'Otra Empresa SAS', 'municipality_code' => '73001', 'department_code' => '73']);
+        $catalogTax = DB::table('taxes')->insertGetId(['company_id' => $this->company->id, 'name' => 'Impuesto actual', 'type' => 'Impoconsumo']);
+
+        foreach (['sales', 'purchase'] as $side) {
+            $document = function (string $type, string $name, float $total, array $extra = []) use ($side, $contact): int {
+                return DB::table("{$side}_documents")->insertGetId(array_merge([
+                    'company_id' => $this->company->id, 'type' => $type, 'number' => 1, 'name' => $name, 'date' => '2026-11-10',
+                    'contact_id' => $contact->id, 'tax_total' => $total,
+                ], $extra));
+            };
+            $item = function (int $documentId, float $total, array $taxes = []) use ($side): void {
+                $itemId = DB::table("{$side}_document_items")->insertGetId([
+                    "{$side}_document_id" => $documentId, 'description' => 'Detalle', 'quantity' => 1, 'price' => 100000, 'tax_total' => $total,
+                ]);
+                foreach ($taxes as [$type, $value, $taxId]) {
+                    DB::table("{$side}_document_item_taxes")->insert([
+                        "{$side}_document_item_id" => $itemId, 'tax_id' => $taxId, 'name' => $type, 'type' => $type, 'value' => $value,
+                    ]);
+                }
+            };
+
+            $main = $document($side === 'sales' ? 'FV' : 'FC', "$side-main", 999999);
+            $item($main, 130000, [['IVA', 55000, $catalogTax], ['IVA', 55000, null], ['Impoconsumo', 20000, null], ['ReteIVA', 5000, null]]);
+            $item($main, 30000);
+            $item($main, 50000, [['Impoconsumo', 50000, null]]);
+            $item($main, 20000, [['ReteIVA', 20000, null]]);
+            $document($side === 'sales' ? 'FV' : 'FC', "$side-no-items", 7000);
+            $noDetail = $document($side === 'sales' ? 'FV' : 'FC', "$side-no-detail", 999999);
+            $item($noDetail, 8000);
+            $credit = $document('NC', "$side-credit", 2000);
+            $item($credit, 3000, [['IVA', 2000, null], ['Impoconsumo', 1000, null]]);
+            $document('ND', "$side-debit", 3000);
+            $adjustment = $document($side === 'sales' ? 'CT' : 'NA', "$side-adjustment", 999999);
+            $item($adjustment, 4000, [['IVA', 4000, null]]);
+            $document($side === 'sales' ? 'FV' : 'FC', "$side-annulled", 999999, ['annulled_at' => '2026-11-11 00:00:00']);
+            $document($side === 'sales' ? 'FV' : 'FC', "$side-other-period", 999999, ['date' => '2026-12-01']);
+            $document($side === 'sales' ? 'FV' : 'FC', "$side-other-company", 999999, ['company_id' => $otherCompany->id]);
+        }
+
+        $this->ledger('2026-11-10', '240805', 0, 156000, $contact->id, 'sales-main');
+        $this->ledger('2026-11-10', '240805', 152000, 0, $contact->id, 'purchase-main');
+        $r = app(ComplianceCheck::class)->period('2026-11-01', '2026-11-30');
+
+        $this->assertEquals(156000, $r['rows'][1]['documents']);
+        $this->assertEquals(156000, $r['rows'][1]['ledger']);
+        $this->assertTrue($r['rows'][1]['ok']);
+        $this->assertEquals(152000, $r['rows'][2]['documents']);
+        $this->assertEquals(152000, $r['rows'][2]['ledger']);
+        $this->assertTrue($r['rows'][2]['ok']);
+    }
+
     public function test_exogenous_1010_partners_and_margin_report(): void
     {
         $a = $this->contact('10000001', 'Socio Uno', 'natural');

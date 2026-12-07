@@ -66,7 +66,7 @@ final class ApiPresenter
             'vendedor_id' => $d->seller_id, 'centro_costo_id' => $d->cost_center_id, 'lista_precio_id' => $d->price_list_id,
             'documento_relacionado' => $d->related_document_id ? ['id' => $d->related_document_id, 'numero' => $d->related_name] : null, 'motivo' => $d->reason,
             'subtotal' => (float) $d->subtotal, 'descuento' => (float) $d->discount, 'impuestos' => (float) $d->tax_total, 'retenciones' => (float) $d->withholding_total,
-            'total' => (float) $d->total, 'saldo' => (float) $d->balance, 'observaciones' => $d->observations,
+            'total' => (float) $d->total, 'saldo' => (float) $d->balance, 'observaciones' => $d->type === 'CT' ? $d->quotationObservations() : $d->observations,
             'referencia_externa' => $d->external_reference, 'forma_pago' => $d->payment_form === 'contado' ? 'contado' : null,
             'mandante' => $d->principal ? ['identificacion' => $d->principal['identificacion'] ?? null, 'nombre' => $d->principal['nombre'] ?? null] : null,
             'factura_externa' => $d->external_invoice,
