@@ -22,6 +22,17 @@ return [
             ]],
         ],
     ],
+    'certificados_retencion' => [
+        'title' => 'Solicitud de certificados de retención',
+        'notice' => 'Correo con el que se les pide a los clientes el certificado de las retenciones que le practicaron a la empresa (Contabilidad > Certificados de retención por recibir).',
+        'sections' => [
+            ['title' => 'Correo de solicitud', 'fields' => [
+                ['key' => 'cc', 'label' => 'Copias (CC)', 'type' => 'text', 'help' => 'Correos que reciben copia de cada solicitud, separados por coma.'],
+                ['key' => 'message', 'label' => 'Mensaje', 'type' => 'textarea', 'help' => 'Puedes usar {cliente}, {anio}, {empresa} y {nit}. Debajo del mensaje va la tabla con la base y los valores retenidos.',
+                    'default' => "Señores {cliente}:\n\nCordial saludo. De acuerdo con el artículo 381 del Estatuto Tributario, les solicitamos amablemente expedirnos el certificado de las retenciones que nos practicaron durante el año gravable {anio} a {empresa} (NIT {nit}).\n\nPueden responder este correo con el certificado adjunto en PDF.\n\nMuchas gracias."],
+            ]],
+        ],
+    ],
     'cobranza' => [
         'title' => 'Tareas de seguimiento de cobranza',
         'test' => 'Generar tareas de hoy',
