@@ -255,6 +255,13 @@ Route::middleware('auth')->group(function () {
             Route::put('/cumplimiento/{id}', [$cc, 'update'])->whereNumber('id');
             Route::delete('/cumplimiento/{id}', [$cc, 'destroy'])->whereNumber('id');
         });
+        $rcc = \App\Http\Controllers\Accounting\ReceivedCertificatesController::class;
+        Route::get('/certificados-por-recibir', [$rcc, 'index']);
+        Route::middleware('can:contabilidad.editar')->group(function () use ($rcc) {
+            Route::post('/certificados-por-recibir/solicitar', [$rcc, 'request']);
+            Route::post('/certificados-por-recibir/{contact}/recibido', [$rcc, 'receive'])->whereNumber('contact');
+            Route::post('/certificados-por-recibir/{contact}/pendiente', [$rcc, 'reopen'])->whereNumber('contact');
+        });
         $fr = \App\Http\Controllers\Accounting\FinanceReportController::class;
         Route::get('/margen-productos', [$fr, 'margins']);
         Route::get('/flujo-caja', [$fr, 'cashFlow']);
