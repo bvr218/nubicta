@@ -59,6 +59,20 @@ class ComplianceCheck
         ];
     }
 
+    /**
+     * IVA [generado, descontable] del rango según el documento que mueve la 2408 (misma regla del cuadre del periodo).
+     *
+     * @return array{0: float, 1: float}
+     */
+    public function vatSplit(string $from, string $to): array
+    {
+        $cid = CurrentCompany::id();
+        $transfers = DB::table('ledger_lines')->where('company_id', $cid)->whereBetween('date', [$from, $to])->where('account_code', 'like', config('exogena.iva').'%')
+            ->groupBy('document')->havingRaw('sum(debit) > 0 and sum(credit) > 0 and abs(sum(credit) - sum(debit)) < 1')->pluck('document');
+
+        return $this->vat($cid, $from, $to, $transfers);
+    }
+
     private function documentVat(int $cid, string $from, string $to, bool $purchase): float
     {
         $prefix = $purchase ? 'purchase' : 'sales';
