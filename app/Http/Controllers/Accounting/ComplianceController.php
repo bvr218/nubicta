@@ -93,7 +93,7 @@ class ComplianceController extends Controller
         return back()->with('success', 'Vencimiento eliminado.');
     }
 
-    /** Periodo del cuadre: el pedido o, por defecto, el último bimestre cerrado. */
+    /** Periodo del cuadre: el pedido o, por defecto, el último periodo de IVA cerrado (bimestre o cuatrimestre según los ajustes). */
     private function period(Request $request): array
     {
         $from = $request->input('desde');
@@ -101,10 +101,10 @@ class ComplianceController extends Controller
         if ($from && $to && strtotime($from) && strtotime($to) && $from <= $to) {
             return [Carbon::parse($from)->toDateString(), Carbon::parse($to)->toDateString()];
         }
-        $m = now()->month;
-        $start = Carbon::create(now()->year, $m % 2 === 0 ? $m - 1 : $m, 1)->subMonths(2);
+        $size = (CollectionAutomation::settings('cumplimiento')['iva_period'] ?? 'Bimestral') === 'Cuatrimestral' ? 4 : 2;
+        $start = Carbon::create(now()->year, intdiv(now()->month - 1, $size) * $size + 1, 1)->subMonths($size);
 
-        return [$start->toDateString(), $start->copy()->addMonth()->endOfMonth()->toDateString()];
+        return [$start->toDateString(), $start->copy()->addMonths($size - 1)->endOfMonth()->toDateString()];
     }
 
     private function row(TaxDeadline $d, Carbon $today): array

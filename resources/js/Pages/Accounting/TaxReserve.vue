@@ -45,7 +45,7 @@ const saveCfg = () => router.post('/contabilidad/reserva-impuestos/ajustes', { e
     </section>
 
     <section class="s-card mt-[12px] overflow-x-auto">
-        <table class="w-full min-w-[560px] text-[13px]">
+        <table class="w-full text-[13px]">
             <tbody>
                 <tr v-for="o in s.obligations" :key="o.key" class="border-b border-[#eee]">
                     <td class="p-[8px]">
@@ -56,7 +56,7 @@ const saveCfg = () => router.post('/contabilidad/reserva-impuestos/ajustes', { e
                         </div>
                         <div v-if="o.credit_balance > 0" class="text-[12px] text-[#008a5c]">Saldo a favor {{ money(o.credit_balance) }}</div>
                     </td>
-                    <td class="p-[8px] text-right font-semibold">{{ money(o.owed) }}</td>
+                    <td class="whitespace-nowrap p-[8px] text-right align-top font-semibold">{{ money(o.owed) }}</td>
                 </tr>
                 <tr class="border-b border-[#eee] font-semibold"><td class="p-[8px]">Total a tener</td><td class="p-[8px] text-right">{{ money(s.total) }}</td></tr>
                 <tr v-for="r in s.reserve_accounts" :key="r.id" class="border-b border-[#eee]"><td class="p-[8px] text-muted">En la reserva · {{ r.name }}</td><td class="p-[8px] text-right">{{ money(r.balance) }}</td></tr>
