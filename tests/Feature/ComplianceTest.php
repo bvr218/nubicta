@@ -68,6 +68,37 @@ class ComplianceTest extends TestCase
         $this->assertSame('2027-01-21', TaxDeadline::query()->where('label', 'IVA noviembre–diciembre 2026')->first()->due_date->toDateString(), 'no pisa lo que el usuario confirmó');
     }
 
+    public function test_changing_vat_period_replaces_future_vat_deadlines(): void
+    {
+        $calendar = app(TaxCalendar::class);
+        $calendar->generate(Carbon::parse('2026-12-11'));
+        TaxDeadline::query()->where('label', 'IVA marzo–abril 2027')->update(['status' => 'presentada']);
+        DB::table('app_settings')->updateOrInsert(['company_id' => $this->company->id, 'key' => 'cumplimiento'], ['value' => json_encode(['iva_period' => 'Cuatrimestral'])]);
+
+        $calendar->generate(Carbon::parse('2026-12-11'));
+        $iva = TaxDeadline::query()->where('obligation', 'iva')->orderBy('label')->pluck('label')->all();
+
+        $this->assertSame(['IVA enero–abril 2027', 'IVA marzo–abril 2027', 'IVA mayo–agosto 2027', 'IVA septiembre–diciembre 2026'], $iva,
+            'Quita los bimestrales futuros sin tocar, conserva el que el usuario marcó y crea los cuatrimestrales');
+        $this->assertSame('2027-01-20', TaxDeadline::query()->where('label', 'IVA septiembre–diciembre 2026')->first()->due_date->toDateString());
+    }
+
+    public function test_saving_quarterly_vat_setting_rebuilds_deadlines_and_check_period(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-11 09:00'));
+        $this->seed(RolesSeeder::class);
+        $admin = User::factory()->create(['company_id' => $this->company->id]);
+        $admin->assignRole('Administrador');
+        app(TaxCalendar::class)->generate();
+
+        $this->actingAs($admin)->put('/configuracion/ajustes/cumplimiento', ['iva_period' => 'Cuatrimestral', 'withholding' => true, 'income_tax' => true])->assertRedirect();
+
+        $this->assertFalse(TaxDeadline::query()->where('label', 'IVA noviembre–diciembre 2026')->exists());
+        $this->assertSame('2027-01-20', TaxDeadline::query()->where('label', 'IVA septiembre–diciembre 2026')->first()?->due_date->toDateString());
+        $this->actingAs($admin)->get('/contabilidad/cumplimiento')->assertOk()
+            ->assertInertia(fn ($p) => $p->where('filters.desde', '2026-05-01')->where('filters.hasta', '2026-08-31'));
+    }
+
     public function test_period_check_flags_differences_and_unregistered_supplier_invoices(): void
     {
         $contact = $this->contact('800000002', 'Cliente Uno SAS');

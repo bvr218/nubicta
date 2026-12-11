@@ -111,6 +111,9 @@ return [
         ['label' => 'Crea un Producto o Servicio', 'icon' => 'cart-flatbed', 'url' => '/productos/crear'],
         ['label' => 'Importa una Compra o Gasto desde XML o ZIP', 'icon' => 'file-arrow-up', 'url' => '/compras/importar-xml'],
         ['label' => 'Causación automática DIAN', 'icon' => 'download', 'url' => '/bandeja-dian'],
+        ['label' => 'Reserva de impuestos: cuánto separar para la DIAN', 'icon' => 'coins', 'url' => '/contabilidad/reserva-impuestos'],
+        ['label' => 'Cumplimiento tributario: vencimientos y cuadre DIAN', 'icon' => 'calendar-days', 'url' => '/contabilidad/cumplimiento'],
+        ['label' => 'Flujo de caja proyectado', 'icon' => 'chart-column', 'url' => '/contabilidad/flujo-caja'],
     ],
 
     /* Modulo => acciones. Genera permisos "modulo.accion" para los perfiles. */

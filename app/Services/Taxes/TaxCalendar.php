@@ -108,11 +108,13 @@ class TaxCalendar
         $n = self::slot($digit);
         $until = $today->copy()->addMonthsNoOverflow($months)->endOfMonth();
         $created = 0;
-        $add = function (string $obligation, string $label, Carbon $from, Carbon $to, int $dueYear, int $dueMonth) use (&$created, $today, $until, $n, $extra) {
+        $expected = [];
+        $add = function (string $obligation, string $label, Carbon $from, Carbon $to, int $dueYear, int $dueMonth) use (&$created, &$expected, $today, $until, $n, $extra) {
             $due = self::businessDay($dueYear, $dueMonth, $n, $extra);
             if ($due->lt($today) || $due->gt($until)) {
                 return;
             }
+            $expected[$obligation][] = $label;
             $row = TaxDeadline::query()->firstOrCreate(['obligation' => $obligation, 'label' => $label], [
                 'period_from' => $from->toDateString(), 'period_to' => $to->toDateString(), 'due_date' => $due->toDateString(), 'generated' => true,
             ]);
@@ -142,6 +144,11 @@ class TaxCalendar
                 $add('renta', "Renta año gravable $y – segunda cuota", $from, $to, $y + 1, 7);
             }
         }
+
+        // Si cambió el periodo del IVA (bimestral ↔ cuatrimestral, o dejó de ser responsable), los vencimientos de IVA futuros calculados con el
+        // periodo anterior sobran. Solo se quitan los que nadie tocó: pendientes y sin confirmar.
+        TaxDeadline::query()->where('obligation', 'iva')->where('generated', true)->where('status', 'pendiente')->where('confirmed', false)
+            ->whereDate('due_date', '>=', $today->toDateString())->whereNotIn('label', $expected['iva'] ?? [])->delete();
 
         return $created;
     }

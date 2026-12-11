@@ -255,6 +255,10 @@ Route::middleware('auth')->group(function () {
             Route::put('/cumplimiento/{id}', [$cc, 'update'])->whereNumber('id');
             Route::delete('/cumplimiento/{id}', [$cc, 'destroy'])->whereNumber('id');
         });
+        $trc = \App\Http\Controllers\Accounting\TaxReserveController::class;
+        Route::get('/reserva-impuestos', [$trc, 'index']);
+        Route::post('/reserva-impuestos/ajustes', [$trc, 'settings'])->middleware('can:configuracion.empresa');
+        Route::post('/reserva-impuestos/separar', [$trc, 'separate'])->middleware('can:bancos.crear');
         $fr = \App\Http\Controllers\Accounting\FinanceReportController::class;
         Route::get('/margen-productos', [$fr, 'margins']);
         Route::get('/flujo-caja', [$fr, 'cashFlow']);
