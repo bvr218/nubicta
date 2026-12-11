@@ -4,7 +4,7 @@ import { Head, router } from '@inertiajs/vue3';
 import PageHeader from '../../Components/PageHeader.vue';
 
 /* Reserva de impuestos: lo que se le debe a la DIAN contra lo guardado en la cuenta de reserva. "Esta semana separa $X". */
-const props = defineProps({ summary: Object, settings: Object, bankAccounts: Array, canConfigure: Boolean, canSeparate: Boolean });
+const props = defineProps({ summary: Object, settings: Object, ivaPeriods: Array, bankAccounts: Array, canConfigure: Boolean, canSeparate: Boolean });
 const money = (v) => '$' + Math.round(Number(v || 0)).toLocaleString('es-CO');
 const day = (d) => (d ? new Date(d + 'T12:00:00').toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
 const busy = ref(false);
@@ -22,8 +22,8 @@ const saveSep = () => router.post('/contabilidad/reserva-impuestos/separar', { f
     { ...opts, onSuccess: () => (sep.open = false) });
 
 /* Ajustes: cuentas de reserva, correo semanal y destinatarios. */
-const cfg = reactive({ open: !props.settings.accounts.length && props.canConfigure, enabled: props.settings.enabled, accounts: [...props.settings.accounts], emails: props.settings.own_emails });
-const saveCfg = () => router.post('/contabilidad/reserva-impuestos/ajustes', { enabled: cfg.enabled, accounts: cfg.accounts, emails: cfg.emails }, opts);
+const cfg = reactive({ open: !props.settings.accounts.length && props.canConfigure, enabled: props.settings.enabled, accounts: [...props.settings.accounts], emails: props.settings.own_emails, iva_period: props.settings.iva_period });
+const saveCfg = () => router.post('/contabilidad/reserva-impuestos/ajustes', { enabled: cfg.enabled, accounts: cfg.accounts, emails: cfg.emails, iva_period: cfg.iva_period }, opts);
 </script>
 
 <template>
@@ -66,7 +66,8 @@ const saveCfg = () => router.post('/contabilidad/reserva-impuestos/ajustes', { e
     </section>
 
     <section v-if="s.vat_months.length" class="s-card mt-[12px] overflow-x-auto">
-        <h2 class="p-[10px] pb-0 text-[14px] font-bold text-ink">IVA del periodo {{ day(s.vat_period.from) }} – {{ day(s.vat_period.to) }}</h2>
+        <h2 class="p-[10px] pb-0 text-[14px] font-bold text-ink">IVA {{ settings.iva_period.toLowerCase() }} {{ day(s.vat_period.from) }} – {{ day(s.vat_period.to) }}</h2>
+        <p v-if="canConfigure" class="px-[10px] text-[12px] text-muted">¿Tu IVA no es {{ settings.iva_period.toLowerCase() }}? Cámbialo en <button type="button" class="text-primary underline" @click="cfg.open = true">Ajustes</button>.</p>
         <table class="w-full min-w-[560px] text-[13px]">
             <thead class="text-left text-[12px] text-muted">
                 <tr><th class="p-[8px]">Mes</th><th class="p-[8px] text-right">Generado</th><th class="p-[8px] text-right">Descontable</th><th class="p-[8px] text-right">Neto</th><th class="p-[8px] text-right">Acumulado</th></tr>
@@ -96,6 +97,11 @@ const saveCfg = () => router.post('/contabilidad/reserva-impuestos/ajustes', { e
         <div class="mt-[8px] text-[12px] text-muted">Cuentas bancarias de reserva (donde se guarda la plata de impuestos)</div>
         <label v-for="b in bankAccounts" :key="b.id" class="mt-[4px] flex items-center gap-[6px] text-[13px]">
             <input v-model="cfg.accounts" type="checkbox" :value="b.id" /> {{ b.name }}
+        </label>
+        <label class="mt-[10px] block text-[12px] text-muted">Periodicidad del IVA (también cambia los vencimientos de Cumplimiento tributario)
+            <select v-model="cfg.iva_period" class="s-input mt-[2px] block w-full">
+                <option v-for="p in ivaPeriods" :key="p" :value="p">{{ p }}</option>
+            </select>
         </label>
         <label class="mt-[10px] flex items-center gap-[6px] text-[13px]"><input v-model="cfg.enabled" type="checkbox" /> Enviar cada lunes el correo «Esta semana separa $X»</label>
         <label class="mt-[8px] block text-[12px] text-muted">Correos que lo reciben (separados por coma; vacío = los de Cumplimiento tributario)

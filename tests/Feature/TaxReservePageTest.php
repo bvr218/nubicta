@@ -74,6 +74,25 @@ class TaxReservePageTest extends TaxReserveTestCase
         $this->assertSame(0, JournalEntry::query()->count());
     }
 
+    public function test_settings_change_vat_period_and_rebuild_deadlines(): void
+    {
+        app(\App\Services\Taxes\TaxCalendar::class)->generate();
+        $this->assertTrue(\App\Models\TaxDeadline::query()->where('label', 'IVA noviembre–diciembre 2026')->exists());
+
+        $this->actingAs($this->admin)->post('/contabilidad/reserva-impuestos/ajustes', ['enabled' => false, 'accounts' => [$this->reserve], 'emails' => '', 'iva_period' => 'Cuatrimestral'])
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame('Cuatrimestral', \App\Services\Sales\CollectionAutomation::settings('cumplimiento')['iva_period']);
+        $this->assertSame('gerencia@jfm.test', \App\Services\Sales\CollectionAutomation::settings('cumplimiento')['emails'], 'no borra los demás ajustes de cumplimiento');
+        $this->assertFalse(\App\Models\TaxDeadline::query()->where('label', 'IVA noviembre–diciembre 2026')->exists());
+        $s = app(TaxReserve::class)->summary();
+        $this->assertSame(['from' => '2026-09-01', 'to' => '2026-12-31'], $s['vat_period']);
+        $this->assertSame('2027-01', substr(collect($s['obligations'])->keyBy('key')['iva']['due_date'], 0, 7));
+        $this->actingAs($this->admin)->get('/contabilidad/reserva-impuestos')->assertInertia(fn ($p) => $p->where('settings.iva_period', 'Cuatrimestral'));
+
+        $this->actingAs($this->admin)->post('/contabilidad/reserva-impuestos/ajustes', ['accounts' => [], 'iva_period' => 'Mensual'])->assertSessionHasErrors('iva_period');
+    }
+
     private function otherCompanyId(): int
     {
         return (int) DB::table('companies')->where('nit', '800111222')->value('id');
