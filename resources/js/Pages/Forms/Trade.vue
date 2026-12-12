@@ -224,7 +224,7 @@ async function loadPeople() {
 }
 
 onMounted(async () => {
-    if (f.related && doc.related_id && !doc.items.some((i) => i.item_id)) return pickRelated({ id: doc.related_id, contact_id: doc.contact_id, contact_label: doc.contact_label });
+    if (!doc.inbox_id && f.related && doc.related_id && !doc.items.some((i) => i.item_id)) return pickRelated({ id: doc.related_id, contact_id: doc.contact_id, contact_label: doc.contact_label });
     await loadPeople();
 });
 
