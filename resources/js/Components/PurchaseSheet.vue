@@ -138,7 +138,7 @@ table { border-collapse: collapse; }
 .h { font-weight: bold; }
 .mt { margin-top: 14px !important; }
 .ind { padding-left: 6px; }
-.obs { white-space: pre-line; }
+.obs { white-space: pre-line; overflow-wrap: anywhere; }
 .pay { display: grid; grid-template-columns: 1fr 40px 120px; padding-left: 6px; }
 .sums { width: 320px; align-self: flex-start; }
 .sums td { border: 1px solid #ddd; padding: 3px 6px; }
