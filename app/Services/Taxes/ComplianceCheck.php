@@ -73,7 +73,7 @@ class ComplianceCheck
         $documentId = "{$prefix}_document_id";
         $itemId = "{$prefix}_document_item_id";
         $filter = fn ($q) => $q->where('d.company_id', $cid)->whereBetween('d.date', [$from, $to])->whereNull('d.annulled_at')
-            ->when(! $purchase, fn ($q) => $q->whereIn('d.type', ['FV', 'ND', 'NC']));
+            ->whereIn('d.type', $purchase ? ['FC', 'DS', 'NC', 'ND', 'NA'] : ['FV', 'ND', 'NC']);
 
         $itemVat = $filter(DB::table("$items as i")->join("$documents as d", 'd.id', '=', "i.$documentId"))
             ->leftJoin("$taxes as t", "t.$itemId", '=', 'i.id')

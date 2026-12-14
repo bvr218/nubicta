@@ -123,7 +123,7 @@ class ComplianceTest extends TestCase
         $this->assertTrue($row['ok']);
     }
 
-    public function test_period_check_uses_historical_line_vat_and_fallbacks(): void
+    public function test_period_check_uses_historical_line_vat_fallbacks_and_ignores_purchase_orders(): void
     {
         $contact = $this->contact('800000004', 'Proveedor y cliente');
         $otherCompany = Company::create(['nit' => '900123457', 'dv' => '1', 'business_name' => 'Otra Empresa SAS', 'municipality_code' => '73001', 'department_code' => '73']);
@@ -160,6 +160,10 @@ class ComplianceTest extends TestCase
             $document('ND', "$side-debit", 3000);
             $adjustment = $document($side === 'sales' ? 'CT' : 'NA', "$side-adjustment", 999999);
             $item($adjustment, 4000, [['IVA', 4000, null]]);
+            if ($side === 'purchase') {
+                $order = $document('OC', 'purchase-order', 606723);
+                $item($order, 606723, [['IVA', 606723, null]]);
+            }
             $document($side === 'sales' ? 'FV' : 'FC', "$side-annulled", 999999, ['annulled_at' => '2026-11-11 00:00:00']);
             $document($side === 'sales' ? 'FV' : 'FC', "$side-other-period", 999999, ['date' => '2026-12-01']);
             $document($side === 'sales' ? 'FV' : 'FC', "$side-other-company", 999999, ['company_id' => $otherCompany->id]);
