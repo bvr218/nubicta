@@ -33,10 +33,10 @@ function upload(e) {
 <template>
     <Head :title="d.name" />
     <div class="pb-[30px]" @click="menu = false">
-        <h1 class="text-[20px] font-bold text-ink">{{ TITLES[d.type] ?? d.type_name }}: {{ d.name }}</h1>
+        <h1 class="break-words text-[20px] font-bold text-ink">{{ TITLES[d.type] ?? d.type_name }}: {{ d.name }}</h1>
         <p class="mt-[10px] text-[12px] text-ink-soft">Creado: {{ [d.created?.by, d.created?.at].filter(Boolean).join(' ') }} hrs.</p>
 
-        <div class="mt-[12px] flex items-center gap-[10px] border-t border-line pt-[14px]" @click.stop>
+        <div class="mt-[12px] flex flex-wrap items-center gap-[10px] border-t border-line pt-[14px]" @click.stop>
             <Link v-if="payable" :href="`/compras/egresos/crear?factura=${d.id}`" class="s-btn s-btn-primary h-[30px] px-[12px] text-[12px] font-semibold"><Icon icon="dollar-sign" class="mr-[6px]" />Registrar pago</Link>
             <button type="button" class="s-btn s-btn-outline h-[30px] px-[12px] text-[12px] font-semibold" @click="printInPlace(`/documentos/${d.kind}/${d.id}/imprimir`)"><Icon icon="print" class="mr-[6px]" />Descargar e imprimir</button>
             <div class="relative">
@@ -58,22 +58,22 @@ function upload(e) {
         <div v-if="error" class="mt-[12px] rounded-[2px] border border-[#e57373] bg-[#fdecea] px-4 py-2 text-[12px] text-[#c62828]">{{ error }}</div>
 
         <div class="mt-[14px] rounded-[4px] bg-white p-[10px]">
-            <div class="border border-[#e0e0e0]"><PurchaseSheet :doc="d" :company="company" /></div>
+            <div class="overflow-x-auto"><div class="min-w-[720px] border border-[#e0e0e0]"><PurchaseSheet :doc="d" :company="company" /></div></div>
         </div>
 
         <section v-if="showLedger" class="s-card mt-[14px]">
             <h2 class="px-4 pt-3 text-[13px] font-bold">Contabilización</h2>
             <p v-if="!d.ledger.length" class="p-4 text-[12px] text-muted">{{ annulled ? 'El documento anulado no tiene contabilización.' : 'Este documento no genera contabilización.' }}</p>
-            <table v-else class="s-table">
+            <div v-else class="overflow-x-auto"><table class="s-table min-w-[560px]">
                 <thead><tr><th>Cuenta</th><th>Tercero</th><th>Descripción</th><th class="text-right">Débito</th><th class="text-right">Crédito</th></tr></thead>
                 <tbody>
                     <tr v-for="(l, k) in d.ledger" :key="k"><td>{{ l.account }}</td><td>{{ l.contact }}</td><td>{{ l.description }}</td><td class="text-right">{{ l.debit ? money(l.debit) : '' }}</td><td class="text-right">{{ l.credit ? money(l.credit) : '' }}</td></tr>
                     <tr class="font-bold"><td colspan="3" class="text-right">Totales</td><td class="text-right">{{ money(ledgerTotal('debit')) }}</td><td class="text-right">{{ money(ledgerTotal('credit')) }}</td></tr>
                 </tbody>
-            </table>
+            </table></div>
         </section>
 
-        <div class="mt-[18px] grid grid-cols-[1fr_1fr_0.8fr] gap-[14px] text-[11.5px] text-ink">
+        <div class="mt-[18px] grid grid-cols-1 gap-[14px] md:grid-cols-[1fr_1fr_0.8fr] text-[11.5px] text-ink">
             <section class="min-h-[160px] rounded-[4px] bg-white p-[16px]">
                 <h2 class="text-[14px] font-bold">Información General</h2>
                 <dl class="mt-[18px] grid grid-cols-[130px_1fr] gap-y-[4px]">
@@ -101,7 +101,7 @@ function upload(e) {
             </section>
             <section class="min-h-[160px] rounded-[4px] bg-white p-[16px]">
                 <h2 class="text-[14px] font-bold">Anexos</h2>
-                <a v-for="a in d.attachments" :key="a.id" :href="a.url" class="mt-[10px] block text-primary hover:underline"><Icon icon="paperclip" /> {{ a.name }}</a>
+                <a v-for="a in d.attachments" :key="a.id" :href="a.url" class="mt-[10px] block break-all text-primary hover:underline"><Icon icon="paperclip" /> {{ a.name }}</a>
                 <button type="button" class="mt-[22px] px-[16px] text-ink" @click="fileInput.click()">Adjuntar archivo <Icon icon="paperclip" class="ml-[6px]" /></button>
                 <input ref="fileInput" type="file" class="hidden" @change="upload" />
             </section>
