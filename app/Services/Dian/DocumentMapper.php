@@ -46,7 +46,55 @@ class DocumentMapper
         $d = $this->document($kind, $doc, $type, 'fe', $supplier, $this->contactParty($doc->contact), $items, $taxes, $related);
         $summary = DB::table('sales_document_retentions')->where('sales_document_id', $doc->id)->get();
 
-        return $this->withholdings($d, $summary);
+        return self::inPesos($this->withholdings($d, $summary));
+    }
+
+    /**
+     * Res. DIAN 000165/2023 art. 66 (Anexo 1.9, regla FAD15): el XML va siempre en pesos. Si el documento está en otra
+     * divisa, cada línea se convierte a la tasa del documento y los totales se recalculan en COP; la divisa y la tasa
+     * quedan en la nota y la representación gráfica puede mostrar los valores en la divisa original.
+     */
+    public static function inPesos(array $d): array
+    {
+        $currency = strtoupper((string) ($d['currency'] ?? 'COP'));
+        $rate = (float) ($d['exchange_rate'] ?? 1);
+        if ($currency === 'COP' || $rate <= 0) {
+            return $d;
+        }
+        $cop = fn ($v) => round((float) $v * $rate, 2);
+        $tax = fn (array $t, float $base) => ['base' => $base, 'amount' => $t['percent'] > 0 ? round($base * $t['percent'] / 100, 2) : 0.0] + $t;
+        $docTaxes = [];
+        foreach ($d['lines'] as &$l) {
+            $l['base'] = $cop($l['base']);
+            $l['discount'] = $cop($l['discount']);
+            $l['price'] = $l['quantity'] > 0 ? round(($l['base'] + $l['discount']) / $l['quantity'], 2) : $cop($l['price']);
+            $l['taxes'] = array_map(fn ($t) => $tax($t, $l['base']), $l['taxes']);
+            $l['withholdings'] = array_map(fn ($w) => ['base' => $cop($w['base']), 'amount' => $cop($w['amount'])] + $w, $l['withholdings'] ?? []);
+            foreach ($l['taxes'] as $t) {
+                if ($t['code'] !== 'ZZ') {
+                    $docTaxes[] = $t;
+                }
+            }
+        }
+        unset($l);
+        $d['taxes'] = collect($docTaxes)->groupBy(fn ($t) => $t['code'].'|'.$t['percent'])
+            ->map(fn ($g) => ['code' => $g[0]['code'], 'name' => $g[0]['name'], 'percent' => $g[0]['percent'], 'base' => round($g->sum('base'), 2), 'amount' => round($g->sum('amount'), 2)])
+            ->values()->all();
+        $d['withholdings'] = array_map(fn ($w) => ['base' => $cop($w['base']), 'amount' => $cop($w['amount'])] + $w, $d['withholdings'] ?? []);
+        $line = round(array_sum(array_column($d['lines'], 'base')), 2);
+        $taxes = round(array_sum(array_column($d['taxes'], 'amount')), 2);
+        $d['totals'] = [
+            'line_extension' => $line,
+            'tax_exclusive' => round(collect($d['lines'])->sum(fn ($l) => collect($l['taxes'])->contains(fn ($t) => $t['code'] !== 'ZZ') ? $l['base'] : 0), 2),
+            'tax_inclusive' => round($line + $taxes, 2),
+            'payable' => round($line + $taxes, 2),
+        ];
+        $d['notes'] = trim(implode("\n", array_filter([$d['notes'] ?? null,
+            'Documento pactado en '.$currency.' a una tasa de cambio de '.number_format($rate, 2, ',', '.').' COP por '.$currency.'. Valores del XML expresados en pesos colombianos (Res. DIAN 000165 de 2023, art. 66).'])));
+        $d['currency'] = 'COP';
+        $d['exchange_rate'] = 1.0;
+
+        return $d;
     }
 
     /**
