@@ -83,7 +83,7 @@ class ModuleViewController extends Controller
                 ['Verifica y bloquea documentos', '/contabilidad/verifica-documentos'], ['Copias de comprobantes favoritos', '/contabilidad/comprobantes-favoritos'], ['Borrado masivo de comprobantes', '/contabilidad/borrado-masivo']]],
             ['Medios Magnéticos', [['Asistente de medios magnéticos', '/contabilidad/medios-magneticos'], ['Informe auxiliar medios magnéticos distritales y/o municipales', '/contabilidad/medios-municipales']]],
             ['Activos fijos', [['Creación de activo fijo', '/configuracion/activos-fijos/crear'], ['Importar activo fijo', '/contabilidad/activos-fijos/importar']]],
-            ['Certificados', [['Generar certificado de retención a título de renta, IVA e ICA', '/contabilidad/certificados-retencion'], ['Generar certificado de ingresos y retenciones / Formulario 220', '/nomina/certificado-ingresos']]],
+            ['Certificados', [['Generar certificado de retención a título de renta, IVA e ICA', '/contabilidad/certificados-retencion'], ['Certificados de retención por recibir (los que nos deben los clientes)', '/contabilidad/certificados-por-recibir'], ['Generar certificado de ingresos y retenciones / Formulario 220', '/nomina/certificado-ingresos']]],
             ['Saldos Iniciales', [['Saldos iniciales de cuentas por cobrar', '/contabilidad/saldos-iniciales/cuentas-por-cobrar'], ['Saldos iniciales de cuentas por pagar', '/contabilidad/saldos-iniciales/cuentas-por-pagar'], ['Saldos iniciales de inventario', '/contabilidad/saldos-iniciales/inventario']]],
             ['Saldos iniciales otras cuentas', [['Saldos iniciales de otras cuentas contables', '/contabilidad/saldos-iniciales/otras-cuentas']]],
         ]],
