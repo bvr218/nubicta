@@ -413,9 +413,10 @@ class DianService
     /** Descarga y decodifica el XML UBL asociado a un CUFE/CUDE. */
     public function xmlByDocumentKey(string $key, string $scope = 'dian_inbox'): ?string
     {
+        // JFM: solo lee documentos reales, que están en producción: con certificado se consulta la DIAN real aunque la empresa siga en habilitación o simulada.
         $r = $this->send('GetXmlByDocumentKey', ['trackId' => $key], [
             'scope' => $scope, 'document_kind' => 'FV', 'document_number' => mb_substr($key, 0, 20),
-        ]);
+        ], [], $this->settings->hasCertificate());
         if ($r['http'] === 0 || $r['http'] >= 500) {
             throw new DianUnavailableException("El servicio de la DIAN no está disponible (HTTP {$r['http']}). Intenta de nuevo más tarde.");
         }
@@ -762,9 +763,11 @@ class DianService
     }
 
     /** @return array{http:int, xml:string, valid:bool} */
-    private function send(string $operation, array $params, array $log, array $ranges = []): array
+    private function send(string $operation, array $params, array $log, array $ranges = [], bool $realQuery = false): array
     {
-        $transport = $this->transport($ranges);
+        $transport = $realQuery
+            ? new SoapDianTransport(config('dian.endpoints.produccion'), app(CertificateService::class)->load($this->settings))
+            : $this->transport($ranges);
         $response = $transport->call($operation, $params);
         $xml = $response->body;
         $valid = $this->text($xml, 'IsValid');
