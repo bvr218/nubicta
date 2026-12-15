@@ -139,10 +139,40 @@ class DianService
      *
      * @return array{valid:bool, status:string, message:string, key:string}
      */
+    /** Mensaje si la nota (NC, ND, NA) no tiene la factura que corrige con su CUFE/CUDS; null si está bien o no es nota. */
+    public function referenceProblem(SalesDocument|PurchaseDocument $doc): ?string
+    {
+        if (! in_array($doc->type, ['NC', 'ND', 'NA'], true)) {
+            return null;
+        }
+        $what = $doc->type === 'NA' ? 'el documento soporte' : 'la factura';
+        $key = $doc->type === 'NA' ? 'CUDS' : 'CUFE';
+        if ($doc->related_document_id) {
+            $related = $doc->newQuery()->withoutGlobalScopes()->find($doc->related_document_id);
+            if ($related && blank($doc->type === 'NA' ? ($related->cuds ?? $related->cufe ?? null) : $related->cufe)) {
+                return ucfirst($what)." {$related->name}, que corrige esta nota, no tiene {$key} en nubicta y la DIAN rechazaría la nota. Registra el {$key} de {$what} y vuelve a enviar.";
+            }
+
+            return null;
+        }
+        $external = $doc instanceof SalesDocument ? $doc->external_invoice : null;
+        if (is_array($external) && filled($external['numero'] ?? null)) {
+            return blank($external['cufe'] ?? null)
+                ? "La factura externa {$external['numero']} que corrige esta nota no tiene CUFE. Edita la nota y escribe el CUFE."
+                : null;
+        }
+
+        return "La nota no indica {$what} que corrige y la DIAN exige esa referencia. Edita la nota y elige {$what}.";
+    }
+
     public function emit(SalesDocument|PurchaseDocument $doc): array
     {
         $purchase = $doc instanceof PurchaseDocument;
         $scope = $purchase ? 'ds' : 'fe';
+        // JFM: una nota sin el CUFE/CUDS de la factura que corrige la DIAN la rechaza (CBG02/CBG04). No se envía.
+        if ($problem = $this->referenceProblem($doc)) {
+            throw new RuntimeException($problem);
+        }
         if (! $this->settings->simulated && ($missing = $this->missing($scope))) {
             throw new RuntimeException('Para emitir a la DIAN completa en Configuración > Facturación electrónica: '.implode(', ', $missing).'.');
         }
@@ -383,9 +413,10 @@ class DianService
     /** Descarga y decodifica el XML UBL asociado a un CUFE/CUDE. */
     public function xmlByDocumentKey(string $key, string $scope = 'dian_inbox'): ?string
     {
+        // JFM: solo lee documentos reales, que están en producción: con certificado se consulta la DIAN real aunque la empresa siga en habilitación o simulada.
         $r = $this->send('GetXmlByDocumentKey', ['trackId' => $key], [
             'scope' => $scope, 'document_kind' => 'FV', 'document_number' => mb_substr($key, 0, 20),
-        ]);
+        ], [], $this->settings->hasCertificate());
         if ($r['http'] === 0 || $r['http'] >= 500) {
             throw new DianUnavailableException("El servicio de la DIAN no está disponible (HTTP {$r['http']}). Intenta de nuevo más tarde.");
         }
@@ -732,9 +763,11 @@ class DianService
     }
 
     /** @return array{http:int, xml:string, valid:bool} */
-    private function send(string $operation, array $params, array $log, array $ranges = []): array
+    private function send(string $operation, array $params, array $log, array $ranges = [], bool $realQuery = false): array
     {
-        $transport = $this->transport($ranges);
+        $transport = $realQuery
+            ? new SoapDianTransport(config('dian.endpoints.produccion'), app(CertificateService::class)->load($this->settings))
+            : $this->transport($ranges);
         $response = $transport->call($operation, $params);
         $xml = $response->body;
         $valid = $this->text($xml, 'IsValid');
