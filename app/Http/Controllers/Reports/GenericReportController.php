@@ -110,7 +110,7 @@ class GenericReportController extends Controller
                 'groups' => $uses('group') ? DB::table('account_groups')->where('company_id', $f['cid'])->orderBy('name')->get(['id', 'name']) : [],
                 'cost_centers' => $uses('cost_center') ? DB::table('cost_centers')->where('company_id', $f['cid'])->orderBy('code')->get(['id', 'code', 'name']) : [],
                 'payments' => $uses('payment') ? DB::table('payment_methods')->where('company_id', $f['cid'])->orderBy('name')->get(['id', 'name']) : [],
-                'creators' => $uses('creator') ? DB::table('users')->where('company_id', $f['cid'])->orderBy('name')->get(['id', 'name']) : [],
+                'creators' => $uses('creator') ? DB::table('users')->whereIn('id', DB::table('company_user')->where('company_id', $f['cid'])->select('user_id'))->orderBy('name')->get(['id', 'name']) : [],
                 'warehouses' => $uses('warehouse') ? DB::table('warehouses')->where('company_id', $f['cid'])->orderBy('name')->get(['id', 'name']) : [],
                 'doctypes' => $uses('doctype')
                     ? DB::table('ledger_lines')->where('company_id', $f['cid'])->distinct()->orderBy('document_type')->pluck('document_type') : [],

@@ -24,7 +24,8 @@ class LogoutAfterRestore
                 $request->session()->invalidate();
                 $request->session()->regenerateToken();
 
-                return redirect('/login')->with('error', 'Se restauró una copia de seguridad. Vuelve a ingresar.');
+                // Corre antes que Inertia: 303 en PUT/PATCH/DELETE para que la redirección se siga con GET.
+                return redirect('/login', $request->isMethod('GET') || $request->isMethod('HEAD') ? 302 : 303)->with('error', 'Se restauró una copia de seguridad. Vuelve a ingresar.');
             }
         }
 
