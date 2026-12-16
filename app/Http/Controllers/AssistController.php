@@ -137,7 +137,7 @@ class AssistController extends Controller
                     ->where(fn ($w) => $w->where('c.name', 'like', $like)->orWhere('c.identification', 'like', "$q%"))->orderBy('c.name')->select('e.id', 'c.name', 'c.identification'),
                 fn ($r) => [[$r->name, (string) $r->identification], "/nomina/empleados/{$r->id}/editar"]],
             $kind === 'Usuarios' => [['Nombre', 'Correo'], 'configuracion.usuarios',
-                DB::table('users')->where('company_id', $c)->where(fn ($w) => $w->where('name', 'like', $like)->orWhere('email', 'like', $like)->orWhere('identification', 'like', "$q%"))->orderBy('name')->select('id', 'name', 'email'),
+                DB::table('users')->whereIn('id', DB::table('company_user')->where('company_id', $c)->where('active', true)->select('user_id'))->where(fn ($w) => $w->where('name', 'like', $like)->orWhere('email', 'like', $like)->orWhere('identification', 'like', "$q%"))->orderBy('name')->select('id', 'name', 'email'),
                 fn ($r) => [[$r->name, (string) $r->email], "/configuracion/usuarios/{$r->id}/editar"]],
             $kind === 'Tareas' => [['Tarea', 'Tercero', 'Fecha'], 'ventas.ver',
                 DB::table('crm_tasks as k')->leftJoin('contacts as c', 'c.id', '=', 'k.contact_id')->where('k.company_id', $c)

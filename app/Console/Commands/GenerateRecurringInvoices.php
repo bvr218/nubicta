@@ -20,7 +20,7 @@ class GenerateRecurringInvoices extends Command
         foreach (Company::query()->pluck('id') as $companyId) {
             CurrentCompany::set($companyId);
             $creator = \App\Models\RecurringInvoice::query()->whereNotNull('created_by')->value('created_by')
-                ?? User::query()->where('company_id', $companyId)->orderBy('id')->value('id');
+                ?? User::query()->inCompany($companyId)->orderBy('id')->value('id');
             if ($creator) {
                 Auth::onceUsingId($creator);
             }

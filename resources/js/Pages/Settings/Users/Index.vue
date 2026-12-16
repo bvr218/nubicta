@@ -33,7 +33,7 @@ function search() {
                 <Icon icon="magnifying-glass" class="absolute left-3 top-[10px] text-muted" />
                 <input v-model="q" class="s-input pl-9" placeholder="Buscar por nombre, correo o identificación" @input="search" />
             </div>
-            <Link href="/configuracion/usuarios/crear" class="s-btn s-btn-primary ml-auto w-[130px]">Crear usuario</Link>
+            <Link href="/configuracion/usuarios/crear" class="s-btn s-btn-primary ml-auto w-[140px]">Agregar usuario</Link>
         </div>
 
         <div class="s-table-wrap">

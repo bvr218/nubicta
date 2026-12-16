@@ -3,6 +3,7 @@ import { computed, nextTick, ref } from 'vue';
 import { Link, router, usePage } from '@inertiajs/vue3';
 import CreateMenu from './CreateMenu.vue';
 import ConfigMenu from './ConfigMenu.vue';
+import CompanySwitcher from './CompanySwitcher.vue';
 import { onClickOutside } from '../../composables/clickOutside';
 
 defineProps({ createMenu: { type: Object, required: true }, configMenu: { type: Object, default: () => ({}) } });
@@ -12,6 +13,7 @@ const showConfig = ref(false);
 const page = usePage();
 const user = computed(() => page.props.auth?.user);
 const company = computed(() => page.props.company);
+const activeCompany = computed(() => page.props.auth?.company);
 
 const showCreate = ref(false);
 const showUser = ref(false);
@@ -134,7 +136,10 @@ function logout() {
             <img v-if="company?.logo" :src="company.logo" alt="" class="h-[26px] max-w-[90px] object-contain md:h-[30px] md:max-w-[110px]" />
             <span v-else class="max-w-[180px] truncate text-[20px] font-extrabold tracking-tight text-primary md:max-w-[240px] md:text-[22px]">{{ company?.brand || (company?.name ?? company?.business_name)?.split(' ')[0] || 'ERP' }}</span>
         </Link>
-        <span class="hidden truncate text-[15px] font-semibold sm:inline">{{ user?.name }}</span>
+        <span class="hidden min-w-0 truncate text-[15px] font-semibold sm:inline">{{ user?.name }}</span>
+        <span v-if="activeCompany" class="ml-3 hidden min-w-0 max-w-[260px] truncate border-l border-line pl-3 text-[13px] text-muted md:inline" :title="`${activeCompany.name} · NIT ${activeCompany.nit}`">
+            <Icon icon="building" class="mr-1 text-primary" />{{ activeCompany.name }}
+        </span>
 
         <div class="ml-auto flex items-center gap-[6px] md:gap-[10px]">
             <div ref="searchBox" :class="showSearch ? 'absolute inset-x-0 top-0 z-10 flex h-[56px] items-center bg-white px-3 md:relative md:inset-auto md:h-auto md:px-0' : 'relative'">
@@ -250,8 +255,12 @@ function logout() {
                 <div v-if="showUser" class="s-card fixed inset-x-2 top-[56px] z-50 p-4 shadow-lg md:absolute md:inset-x-auto md:right-0 md:top-[42px] md:w-[260px]">
                     <p class="font-bold text-ink">{{ user?.name }}</p>
                     <p class="text-muted">{{ user?.email }}</p>
-                    <p v-if="company" class="mt-2 text-[12px] text-muted">{{ company.name }} · NIT {{ company.nit }}</p>
                     <hr class="my-3 border-line" />
+                    <CompanySwitcher @close="showUser = false" />
+                    <hr v-if="page.props.auth?.companies?.length || page.props.auth?.create_company_url" class="my-3 border-line" />
+                    <Link href="/mi-perfil" class="mb-3 flex items-center gap-2 text-primary" @click="showUser = false">
+                        <Icon icon="user" /> Mi perfil
+                    </Link>
                     <button type="button" class="flex items-center gap-2 text-primary" @click="logout">
                         <Icon icon="right-from-bracket" /> Cerrar sesión
                     </button>

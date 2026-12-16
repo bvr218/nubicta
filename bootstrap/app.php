@@ -20,7 +20,9 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->web(append: [HandleInertiaRequests::class, \App\Http\Middleware\LogoutAfterRestore::class]);
+        // LogoutAfterRestore primero: tras restaurar, el id de la sesión puede ser de otra persona y
+        // ResolveActiveCompany escribiría en ese usuario (users.company_id, last_used_at).
+        $middleware->web(append: [\App\Http\Middleware\LogoutAfterRestore::class, \App\Http\Middleware\ResolveActiveCompany::class, \App\Http\Middleware\RejectStaleCompany::class, HandleInertiaRequests::class]);
         $middleware->redirectGuestsTo('/login');
         $middleware->redirectUsersTo('/');
         $middleware->trustProxies(at: '*');
@@ -31,7 +33,7 @@ return Application::configure(basePath: dirname(__DIR__))
         );
 
         // Avisos claros de permiso negado (403), iguales en web, Inertia y API.
-        $denied = function (Request $request, ?string $permission = null) {
+        $denied = function (Request $request, ?string $permission = null, ?string $message = null) {
             $user = $request->user();
             if ($permission === null && ($route = $request->route())) {
                 foreach ($route->gatherMiddleware() as $m) {
@@ -45,6 +47,10 @@ return Application::configure(basePath: dirname(__DIR__))
                 }
             }
             $data = PermissionExplainer::explain($user, $permission);
+            if ($permission === null && $message !== null && $message !== '') {
+                // abort(403, 'mensaje propio'): ese mensaje ya explica la negación mejor que el genérico.
+                $data['message'] = $message;
+            }
             $data['url'] = $request->fullUrl();
 
             if ($request->header('X-Inertia')) {
@@ -80,7 +86,10 @@ return Application::configure(basePath: dirname(__DIR__))
             }
 
             // La excepción propia de la API (y cualquier 403) ya sabe el permiso cuando aplica.
-            return $denied($request, $e instanceof \App\Exceptions\PermissionDenied ? $e->permission : null);
+            return $e instanceof \App\Exceptions\PermissionDenied
+                ? $denied($request, $e->permission)
+                // Solo el mensaje de abort(403, '...'); los 403 del framework (firma inválida, etc.) vienen en inglés.
+                : $denied($request, null, $e::class === \Symfony\Component\HttpKernel\Exception\HttpException::class ? $e->getMessage() : null);
         });
 
         $exceptions->render(function (QueryException $e, Request $request) {

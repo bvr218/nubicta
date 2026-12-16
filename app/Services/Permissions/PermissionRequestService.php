@@ -6,6 +6,8 @@ use App\Mail\PermissionRequestedMail;
 use App\Models\PermissionRequest;
 use App\Models\User;
 use App\Services\Mail\CompanyMailer;
+use App\Support\CurrentCompany;
+use App\Support\Multiempresa\Teams;
 use App\Support\PermissionExplainer;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\URL;
@@ -21,10 +23,16 @@ class PermissionRequestService
             throw ValidationException::withMessages(['permission' => 'Ese permiso no existe.']);
         }
 
-        // Límite: una solicitud pendiente YA AVISADA por (usuario, permiso) cada 24 h.
+        $companyId = CurrentCompany::forUser($user);
+        if ($companyId === null) {
+            throw ValidationException::withMessages(['permission' => 'No tienes acceso activo a ninguna empresa.']);
+        }
+
+        // Límite: una solicitud pendiente YA AVISADA por (usuario, empresa, permiso) cada 24 h.
         // Si el aviso anterior falló (notified_at null) no debe bloquear el reintento: nadie fue avisado.
         $pending = PermissionRequest::query()
             ->where('user_id', $user->id)
+            ->where('company_id', $companyId)
             ->where('permission', $permission)
             ->where('status', 'pendiente')
             ->whereNotNull('notified_at')
@@ -36,28 +44,28 @@ class PermissionRequestService
         }
 
         $row = PermissionRequest::create([
-            'company_id' => $user->company_id,
+            'company_id' => $companyId,
             'user_id' => $user->id,
             'permission' => $permission,
             'url' => $url,
             'status' => 'pendiente',
         ]);
 
-        $this->notify($user, $permission, $url, $row);
+        $this->notify($user, $companyId, $permission, $url, $row);
 
         return ['created' => true, 'message' => 'Listo, le avisamos al administrador. Te avisará cuando active el permiso.'];
     }
 
-    private function notify(User $user, string $permission, ?string $url, PermissionRequest $row): void
+    private function notify(User $user, int $companyId, string $permission, ?string $url, PermissionRequest $row): void
     {
         try {
             $info = PermissionExplainer::explain($user, $permission);
-            $admins = User::query()
-                ->where('company_id', $user->company_id)
+            $admins = Teams::using($companyId, fn () => User::query()
+                ->inCompany($companyId)
                 ->role('Administrador')
                 ->whereNotNull('email')
                 ->pluck('email')
-                ->all();
+                ->all());
 
             if ($admins === []) {
                 return; // sin administradores a quién avisar; la solicitud queda registrada
@@ -69,7 +77,7 @@ class PermissionRequestService
                 $screen = (str_starts_with($url, '/') || str_contains($url, '://')) ? URL::to($url) : $url;
             }
 
-            [$fromEmail, $fromName] = CompanyMailer::from($user->company_id);
+            [$fromEmail, $fromName] = CompanyMailer::from($companyId);
             $mail = new PermissionRequestedMail(
                 requesterName: $user->name,
                 actionLabel: mb_strtolower((string) $info['action_label']),
@@ -80,8 +88,8 @@ class PermissionRequestService
                 fromName: $fromName,
             );
 
-            $mailer = CompanyMailer::configured($user->company_id)
-                ? CompanyMailer::mailer($user->company_id)
+            $mailer = CompanyMailer::configured($companyId)
+                ? CompanyMailer::mailer($companyId)
                 : Mail::mailer();
             $mailer->to($admins)->send($mail);
 
