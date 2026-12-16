@@ -7,6 +7,7 @@ use App\Jobs\BuildBackup;
 use App\Jobs\RestoreBackup;
 use App\Models\Backup;
 use App\Services\Backup\BackupImporter;
+use App\Support\Multiempresa\Teams;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -16,7 +17,10 @@ use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
-/** Copias de seguridad de la empresa: generar, descargar y restaurar. Solo administradores. */
+/**
+ * Copias de seguridad de toda la instalación (todas las empresas): generar, descargar y restaurar.
+ * Solo quien es Administrador con membresía activa en todas las empresas.
+ */
 class BackupController extends Controller
 {
     public function index(Request $request): Response
@@ -78,7 +82,7 @@ class BackupController extends Controller
             throw ValidationException::withMessages(['password' => $e->getMessage()]);
         }
         $backup = Backup::query()->create([
-            'kind' => 'restaurar', 'label' => 'Respaldo de '.($manifest['company']['name'] ?? '?').' del '.substr((string) ($manifest['created_at'] ?? ''), 0, 10),
+            'kind' => 'restaurar', 'label' => 'Respaldo de '.($manifest['installation'] ?? $manifest['company']['name'] ?? '?').' del '.substr((string) ($manifest['created_at'] ?? ''), 0, 10),
             'path' => $path, 'user_id' => $request->user()->id, 'user_name' => $request->user()->name,
         ]);
         $this->queue(new RestoreBackup($backup->id, $data['password'], $request->user()->id, $data['my_password']));
@@ -110,7 +114,7 @@ class BackupController extends Controller
 
     private function authorizeAdmin(Request $request): void
     {
-        abort_unless($request->user()->hasRole('Administrador'), 403, 'Solo un administrador puede manejar las copias de seguridad.');
+        abort_unless(Teams::isAdminEverywhere($request->user()), 403, 'Solo quien es administrador en todas las empresas puede manejar las copias de seguridad.');
     }
 
     private function ensureIdle(): void

@@ -1,8 +1,9 @@
 <?php
 
-/* Copias de seguridad que cada empresa descarga y restaura desde Configuración. */
+/* Copias de seguridad de toda la instalación, que se descargan y restauran desde Configuración. */
 return [
-    'format' => 1,
+    // 2: varias empresas (company_user, roles y asignaciones por empresa). Un respaldo 1 no trae membresías.
+    'format' => 2,
     'edition' => env('NUBICTA_EDITION', env('FRIIGO_EDITION', 'privado')),
     'disk' => 'local',
     'queue_connection' => env('BACKUP_QUEUE_CONNECTION', env('QUEUE_CONNECTION') === 'redis' ? 'redis_long' : env('QUEUE_CONNECTION', 'sync')),

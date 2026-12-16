@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\BankAccount;
 use App\Models\DianSetting;
+use App\Support\CurrentCompany;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -22,7 +23,7 @@ class IndicatorsController extends Controller
 
     public function index(Request $request): Response
     {
-        $company = $request->user()->company_id;
+        $company = CurrentCompany::id();
         $p = fn (string $key) => array_key_exists($request->input($key), self::PERIODS) ? $request->input($key) : 'semestre';
         $periods = ['ventas' => $p('ventas'), 'compras' => $p('compras'), 'top' => $p('top'), 'vs' => $p('vs'), 'gastos' => $p('gastos')];
 
