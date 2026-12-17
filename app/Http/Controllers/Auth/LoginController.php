@@ -36,7 +36,9 @@ class LoginController extends Controller
             ]);
         }
 
-        if (! Auth::attempt([...$credentials, 'active' => true], $request->boolean('remember'))) {
+        if (! Auth::attempt($credentials, $request->boolean('remember'))
+            || (! $request->user()->active && ! $request->user()->isSuperadmin())) {
+            Auth::logout();
             RateLimiter::hit($key, 300);
             throw ValidationException::withMessages(['email' => 'El correo o la contraseña no son correctos.']);
         }

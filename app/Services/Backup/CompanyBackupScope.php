@@ -113,6 +113,20 @@ final class CompanyBackupScope
 
                 return;
             }
+            if ($table === 'users' && Schema::hasColumn('users', 'is_superadmin')) {
+                $owned->where("$alias.company_id", $companyId)->where("$alias.is_superadmin", false);
+
+                return;
+            }
+            if ($table === 'company_user' && Schema::hasColumn('users', 'is_superadmin')) {
+                $owned->where("$alias.company_id", $companyId)->whereNotExists(function (Builder $users) use ($alias) {
+                    $users->selectRaw('1')->from('users as tenant_scope_user')
+                        ->whereColumn('tenant_scope_user.id', "$alias.user_id")
+                        ->where('tenant_scope_user.is_superadmin', true);
+                });
+
+                return;
+            }
             if (in_array('company_id', $this->columns($table), true)) {
                 $owned->where("$alias.company_id", $companyId);
 
@@ -134,6 +148,9 @@ final class CompanyBackupScope
                             $users->selectRaw('1')->from('users as tenant_scope_user')
                                 ->whereColumn('tenant_scope_user.id', "$alias.model_id")
                                 ->where('tenant_scope_user.company_id', $companyId);
+                            if (Schema::hasColumn('users', 'is_superadmin')) {
+                                $users->where('tenant_scope_user.is_superadmin', false);
+                            }
                         });
                     $teamKey = app(PermissionRegistrar::class)->teamsKey;
                     if (in_array($teamKey, $this->columns($table), true)) {

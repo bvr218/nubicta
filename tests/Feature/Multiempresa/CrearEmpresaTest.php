@@ -68,6 +68,7 @@ class CrearEmpresaTest extends TestCase
     public function test_crea_empresa_con_valores_por_defecto_y_creador_admin(): void
     {
         $admin = $this->usuarioCon('Administrador');
+        $admin->forceFill(['is_superadmin' => true])->save();
 
         $this->actingAs($admin)->withSession(['active_company_id' => $this->uno->id])
             ->get('/empresas/crear')->assertOk()
@@ -110,8 +111,9 @@ class CrearEmpresaTest extends TestCase
         CompanyUser::updateOrCreate(['company_id' => $dos->id, 'user_id' => $global->id], ['active' => true]);
         Teams::forUserIn($global, $dos->id, fn (User $u) => $u->assignRole('Administrador'));
         $this->assertTrue(Teams::isAdminEverywhere($global));
-        $creador = $this->usuarioCon('Administrador'); // Administrador solo en la empresa Uno
-        $this->assertFalse(Teams::isAdminEverywhere($creador));
+        $creador = $this->usuarioCon('Administrador'); // Superadmin y Administrador solo en la empresa Uno
+        $creador->forceFill(['is_superadmin' => true])->save();
+        $this->assertTrue(Teams::isAdminEverywhere($creador));
         $vendedor = $this->usuarioCon('Vendedor');
 
         $this->actingAs($creador)->withSession(['active_company_id' => $this->uno->id])
@@ -143,6 +145,7 @@ class CrearEmpresaTest extends TestCase
     public function test_nit_repetido_se_rechaza(): void
     {
         $admin = $this->usuarioCon('Administrador');
+        $admin->forceFill(['is_superadmin' => true])->save();
 
         $this->actingAs($admin)->withSession(['active_company_id' => $this->uno->id])
             ->post('/empresas', $this->datos(['nit' => '900000001']))
@@ -161,6 +164,19 @@ class CrearEmpresaTest extends TestCase
             ->get('/empresas/crear')->assertForbidden();
         $this->actingAs($vendedor)->withSession(['active_company_id' => $this->uno->id])
             ->post('/empresas', $this->datos())->assertForbidden();
+        $this->assertSame(1, Company::count());
+    }
+
+    public function test_administrador_de_empresa_no_puede_crear_empresa(): void
+    {
+        $admin = $this->usuarioCon('Administrador');
+
+        $this->actingAs($admin)->withSession(['active_company_id' => $this->uno->id])
+            ->get('/empresas/crear')->assertForbidden();
+        $this->actingAs($admin)->withSession(['active_company_id' => $this->uno->id])
+            ->post('/empresas', $this->datos())->assertForbidden();
+        $this->actingAs($admin)->withSession(['active_company_id' => $this->uno->id])
+            ->get('/configuracion/empresa')->assertOk();
         $this->assertSame(1, Company::count());
     }
 }

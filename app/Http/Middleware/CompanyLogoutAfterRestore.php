@@ -18,7 +18,7 @@ class CompanyLogoutAfterRestore extends LogoutAfterRestore
             $companyId = (int) $request->user()->company_id;
             $globalEpoch = (int) Cache::get(BackupImporter::epochKey(), 0);
             $companyEpoch = $companyId > 0 ? (int) Cache::get(CompanyBackupImporter::companyEpochKey($companyId), 0) : 0;
-            $seenGlobalEpoch = $request->session()->get('restore_epoch_global');
+            $seenGlobalEpoch = $request->session()->get('restore_epoch_global', $request->session()->get('restore_epoch'));
             $seenCompanyEpoch = $request->session()->get('restore_epoch_company_'.$companyId);
             if ($seenGlobalEpoch === null || $seenGlobalEpoch > $globalEpoch) {
                 $request->session()->put('restore_epoch_global', $globalEpoch);

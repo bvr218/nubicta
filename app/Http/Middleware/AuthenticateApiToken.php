@@ -35,7 +35,7 @@ class AuthenticateApiToken
         // La llave obra a nombre de su usuario: si ya no tiene acceso activo a la empresa (lo quitaron), no sirve.
         $user = User::query()->find($row->user_id);
         $companyId = (int) $row->company_id;
-        if (! $user || ! $user->belongsToCompany($companyId)) {
+        if (! $user || (! $user->isSuperadmin() && ! $user->belongsToCompany($companyId))) {
             return response()->json(['message' => 'El usuario de esta llave ya no tiene acceso a la empresa.'], 403);
         }
         CurrentCompany::set($companyId);

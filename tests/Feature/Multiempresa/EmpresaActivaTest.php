@@ -11,6 +11,7 @@ use App\Support\CurrentCompany;
 use App\Support\Multiempresa\Teams;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
 use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
@@ -44,9 +45,11 @@ class EmpresaActivaTest extends TestCase
 
     public function test_entra_a_la_ultima_empresa_usada(): void
     {
+        $password = Str::password(32);
         $user = $this->usuario([$this->uno->id => true, $this->dos->id => true], $this->dos->id);
+        $user->forceFill(['password' => $password])->save();
 
-        $this->post('/login', ['email' => $user->email, 'password' => 'password'])->assertRedirect('/');
+        $this->post('/login', ['email' => $user->email, 'password' => $password])->assertRedirect('/');
 
         $this->get('/')->assertOk()
             ->assertInertia(fn ($p) => $p->where('auth.company.id', $this->dos->id));
@@ -102,9 +105,11 @@ class EmpresaActivaTest extends TestCase
 
     public function test_login_sin_membresias_activas_no_entra(): void
     {
+        $password = Str::password(32);
         $user = $this->usuario([$this->uno->id => false], $this->uno->id);
+        $user->forceFill(['password' => $password])->save();
 
-        $this->post('/login', ['email' => $user->email, 'password' => 'password'])
+        $this->post('/login', ['email' => $user->email, 'password' => $password])
             ->assertSessionHasErrors(['email' => 'Tu usuario no tiene acceso activo a ninguna empresa.']);
         $this->assertGuest();
     }

@@ -21,6 +21,7 @@ class CompanyBackupScopeTest extends TestCase
         Schema::create('users', function (Blueprint $table) {
             $table->id();
             $table->foreignId('company_id')->constrained();
+            $table->boolean('is_superadmin')->default(false);
         });
         Schema::create('roles', function (Blueprint $table) {
             $table->id();
@@ -47,7 +48,11 @@ class CompanyBackupScopeTest extends TestCase
         });
 
         DB::table('companies')->insert([['id' => 1], ['id' => 2]]);
-        DB::table('users')->insert([['id' => 10, 'company_id' => 1], ['id' => 20, 'company_id' => 2]]);
+        DB::table('users')->insert([
+            ['id' => 10, 'company_id' => 1, 'is_superadmin' => false],
+            ['id' => 20, 'company_id' => 2, 'is_superadmin' => false],
+            ['id' => 30, 'company_id' => 1, 'is_superadmin' => true],
+        ]);
         DB::table('roles')->insert(['id' => 1]);
         DB::table('tenant_records')->insert([['id' => 101, 'company_id' => 1], ['id' => 202, 'company_id' => 2]]);
         DB::table('tenant_record_links')->insert([
@@ -57,6 +62,7 @@ class CompanyBackupScopeTest extends TestCase
         DB::table('record_lines')->insert([['id' => 11, 'record_id' => 101], ['id' => 22, 'record_id' => 202]]);
         DB::table('model_has_roles')->insert([
             ['team_id' => 1, 'role_id' => 1, 'model_id' => 10, 'model_type' => (new User)->getMorphClass()],
+            ['team_id' => 1, 'role_id' => 1, 'model_id' => 30, 'model_type' => (new User)->getMorphClass()],
             ['team_id' => 2, 'role_id' => 1, 'model_id' => 10, 'model_type' => (new User)->getMorphClass()],
             ['team_id' => 2, 'role_id' => 1, 'model_id' => 20, 'model_type' => (new User)->getMorphClass()],
         ]);
@@ -83,6 +89,7 @@ class CompanyBackupScopeTest extends TestCase
         $this->assertSame([101], $scope->query('tenant_records', 1)->orderBy('id')->pluck('id')->all());
         $this->assertSame([1], $scope->query('tenant_record_links', 1)->orderBy('id')->pluck('id')->all());
         $this->assertSame([11], $scope->query('record_lines', 1)->orderBy('id')->pluck('id')->all());
+        $this->assertSame([10], $scope->query('users', 1)->orderBy('id')->pluck('id')->all());
         $this->assertSame([10], $scope->query('model_has_roles', 1)->orderBy('model_id')->pluck('model_id')->all());
         $this->assertSame([1], $scope->query('model_has_roles', 1)->pluck('team_id')->all());
         $this->assertSame([], $scope->query('roles', 1)->pluck('id')->all());

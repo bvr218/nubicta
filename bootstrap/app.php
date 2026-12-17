@@ -19,6 +19,7 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
     )
+    ->withCommands()
     ->withMiddleware(function (Middleware $middleware): void {
         // LogoutAfterRestore primero: tras restaurar, el id de la sesión puede ser de otra persona y
         // ResolveActiveCompany escribiría en ese usuario (users.company_id, last_used_at).

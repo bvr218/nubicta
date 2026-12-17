@@ -57,14 +57,20 @@ Route::middleware('auth')->group(function () {
     Route::get('/inicio/indicadores', [\App\Http\Controllers\IndicatorsController::class, 'index']);
     Route::get('/inicio/habilitaciones', [\App\Http\Controllers\IndicatorsController::class, 'enablement']);
 
-    // Crear empresa (selector de empresa): se exige el permiso en la empresa activa.
-    Route::middleware('can:configuracion.empresa')->group(function () {
+    // Crear empresas es una capacidad global exclusiva de superadmins.
+    Route::middleware('can:superadmin')->group(function () {
         Route::get('/empresas/crear', [\App\Http\Controllers\Settings\NewCompanyController::class, 'create'])->name('empresas.crear');
         Route::post('/empresas', [\App\Http\Controllers\Settings\NewCompanyController::class, 'store'])->name('empresas.store');
     });
 
     Route::prefix('configuracion')->group(function () {
         Route::get('/', [SettingsController::class, 'index']);
+
+        Route::middleware('can:superadmin')->group(function () {
+            Route::get('/superadmins', [\App\Http\Controllers\Settings\SuperadminController::class, 'index']);
+            Route::post('/superadmins', [\App\Http\Controllers\Settings\SuperadminController::class, 'store']);
+            Route::delete('/superadmins/{user}', [\App\Http\Controllers\Settings\SuperadminController::class, 'destroy'])->whereNumber('user');
+        });
 
         Route::middleware('can:configuracion.empresa')->group(function () {
             Route::get('/empresa', [CompanyController::class, 'edit']);

@@ -38,8 +38,10 @@ class BuildCompanyBackup implements ShouldBeEncrypted, ShouldQueue
             return;
         }
         $user = User::query()->find($backup->user_id);
-        if (! $user?->belongsToCompany($this->companyId)
-            || ! Teams::forUserIn($user, $this->companyId, fn (User $u) => $u->hasRole('Administrador'))) {
+        if (! $user || (! $user->isSuperadmin() && (
+            ! $user->belongsToCompany($this->companyId)
+            || ! Teams::forUserIn($user, $this->companyId, fn (User $u) => $u->hasRole('Administrador'))
+        ))) {
             throw new RuntimeException('El usuario ya no es administrador activo de la empresa del respaldo.');
         }
         @set_time_limit(0);

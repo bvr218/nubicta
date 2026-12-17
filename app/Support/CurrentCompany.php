@@ -10,11 +10,10 @@ use Illuminate\Support\Facades\Auth;
 use Spatie\Permission\PermissionRegistrar;
 
 /**
- * Empresa con la que se trabaja.
+ * Empresa con la que se trabaja; los superadmins pueden seleccionar cualquiera sin tener membresía.
  *
- * Orden: override (colas, comandos, API, `set`/`using`) → en la web, la empresa activa de la sesión
- * solo si el usuario tiene membresía activa en ella → su última empresa usada con membresía activa → ninguna.
- * Nunca devuelve una empresa en la que el usuario no tenga membresía activa.
+ * Orden: override (colas, comandos, API, `set`/`using`) → en la web, empresa activa o preferida. Los usuarios
+ * normales requieren membresía activa; los superadmins pueden seleccionar cualquier empresa existente.
  */
 final class CurrentCompany
 {
@@ -74,11 +73,27 @@ final class CurrentCompany
     }
 
     /**
-     * Empresa a la que debe entrar el usuario: la de la sesión, luego `users.company_id` (última usada),
-     * luego la membresía activa usada más recientemente. Cada paso exige membresía activa. Null si no tiene ninguna.
+     * Empresa a la que debe entrar el usuario. Para superadmins, cualquier empresa existente está disponible;
+     * para los demás, cada opción exige membresía activa.
      */
     public static function resolveFor(User $user): ?int
     {
+        if ($user->isSuperadmin()) {
+            $available = Company::query()->orderBy('id')->pluck('id')->map(fn ($id) => (int) $id)->all();
+            if ($available === []) {
+                return null;
+            }
+
+            $session = Auth::id() === $user->getKey() ? self::sessionCompanyId() : null;
+            foreach ([$session, $user->company_id] as $candidate) {
+                if ($candidate !== null && in_array((int) $candidate, $available, true)) {
+                    return (int) $candidate;
+                }
+            }
+
+            return $available[0];
+        }
+
         $active = $user->memberships()->where('active', true)
             ->orderByRaw('last_used_at is null')->orderByDesc('last_used_at')->orderBy('company_id')
             ->pluck('company_id')->map(fn ($id) => (int) $id)->all();
@@ -106,7 +121,7 @@ final class CurrentCompany
     {
         $id = Auth::id() === $user->getKey() ? self::id() : self::resolveFor($user);
 
-        return $id !== null && $user->belongsToCompany($id) ? $id : null;
+        return $id !== null && ($user->isSuperadmin() || $user->belongsToCompany($id)) ? $id : null;
     }
 
     /**
@@ -117,7 +132,7 @@ final class CurrentCompany
     public static function activate(User $user, int $companyId): void
     {
         $membership = $user->memberships()->where('company_id', $companyId)->where('active', true)->first();
-        if (! $membership instanceof CompanyUser) {
+        if (! $membership instanceof CompanyUser && ! ($user->isSuperadmin() && Company::query()->whereKey($companyId)->exists())) {
             throw new AuthorizationException('No tienes acceso activo a esa empresa.');
         }
 
@@ -127,7 +142,7 @@ final class CurrentCompany
         if ((int) $user->company_id !== $companyId) {
             $user->forceFill(['company_id' => $companyId])->saveQuietly();
         }
-        $membership->forceFill(['last_used_at' => now()])->saveQuietly();
+        $membership?->forceFill(['last_used_at' => now()])->saveQuietly();
 
         self::useTeam($user, $companyId);
     }

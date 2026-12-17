@@ -48,11 +48,14 @@ final class Teams
     }
 
     /**
-     * Administrador (la copia de la empresa) con membresía activa en cada empresa de la instalación. Las copias de
-     * seguridad son de toda la instalación, así que solo esta persona puede generarlas o restaurarlas.
+     * Administrador en cada empresa, o superadmin global. Las copias de seguridad son de toda la instalación.
      */
     public static function isAdminEverywhere(User $user): bool
     {
+        if ($user->isSuperadmin()) {
+            return true;
+        }
+
         $companyIds = Company::query()->orderBy('id')->pluck('id');
         if ($companyIds->isEmpty()) {
             return false;

@@ -22,6 +22,9 @@ final class IdentityGuard
         if ($admin->is($target)) {
             return true;
         }
+        if ($admin->isSuperadmin()) {
+            return true;
+        }
 
         $companyIds = $target->memberships()->pluck('company_id')->map(fn ($id) => (int) $id)->all();
         if ($companyIds === []) {

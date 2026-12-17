@@ -41,6 +41,8 @@ class UserController extends Controller
 
     public const REACTIVATE_FIRST = 'Primero reactiva a esta persona y guarda; después podrás cambiar sus datos.';
 
+    private const PROTECTED_PASSWORD = 'No puedes cambiar la contraseña de esta cuenta.';
+
     private const ATTRIBUTES = ['name' => 'nombre', 'email' => 'correo electrónico', 'password' => 'contraseña', 'roles' => 'perfil',
         'identification' => 'identificación', 'phone' => 'teléfono', 'siigo_id' => 'código Siigo'];
 
@@ -92,7 +94,8 @@ class UserController extends Controller
     {
         $existing = $this->findByEmail((string) $request->query('email', ''));
         // El nombre completo solo si ya trabajan juntos en alguna empresa; si no, enmascarado («G*** R***»).
-        $shares = $existing !== null && array_intersect($existing->activeCompanyIds(), $request->user()->activeCompanyIds()) !== [];
+        $shares = $existing !== null && ($request->user()->isSuperadmin()
+            || array_intersect($existing->activeCompanyIds(), $request->user()->activeCompanyIds()) !== []);
 
         return response()->json([
             'exists' => $existing !== null,
@@ -169,6 +172,9 @@ class UserController extends Controller
         if ($me) {
             $data['active'] = true;
         }
+        if (! empty($data['password']) && $user->isSuperadmin() && ! $request->user()->isSuperadmin()) {
+            throw ValidationException::withMessages(['password' => self::PROTECTED_PASSWORD]);
+        }
 
         // Membresía inactiva: lo único que se puede hacer es reactivarla.
         if (! $membership->active && ! ($data['active'] ?? false)) {
@@ -189,7 +195,7 @@ class UserController extends Controller
             $this->saveMembership($user, $membership->company_id, [...$data, 'active' => $data['active'] ?? $membership->active]);
             $user->fill(Arr::only($data, $changed));
             // users.active (puede iniciar sesión) sigue a si le queda alguna membresía activa.
-            $user->active = $user->memberships()->where('active', true)->exists();
+            $user->active = $user->isSuperadmin() || $user->memberships()->where('active', true)->exists();
             $user->save();
         });
 
@@ -207,7 +213,7 @@ class UserController extends Controller
 
         DB::transaction(function () use ($user, $membership) {
             $this->saveMembership($user, $membership->company_id, ['active' => false]);
-            $user->forceFill(['active' => $user->memberships()->where('active', true)->exists()])->save();
+            $user->forceFill(['active' => $user->isSuperadmin() || $user->memberships()->where('active', true)->exists()])->save();
         });
 
         return redirect('/configuracion/usuarios')->with('success', 'Se quitó el acceso a esta empresa.');
@@ -244,6 +250,10 @@ class UserController extends Controller
      */
     private function ensureAdminRemains(User $user, CompanyUser $membership, bool $active, array $roles, string $errorKey): void
     {
+        if ($user->isSuperadmin()) {
+            return;
+        }
+
         $companyId = (int) $membership->company_id;
         $staysAdmin = $active && in_array('Administrador', $roles, true);
         if ($staysAdmin || ! $membership->active || ! Role::query()->where('name', 'Administrador')->exists()) {
@@ -268,6 +278,10 @@ class UserController extends Controller
     /** La cuenta no tiene membresía activa en ninguna empresa donde $editor sea Administrador: la creó otra empresa. */
     private function isForeignAccount(User $editor, User $existing): bool
     {
+        if ($editor->isSuperadmin()) {
+            return false;
+        }
+
         foreach (array_intersect($existing->activeCompanyIds(), $editor->activeCompanyIds()) as $companyId) {
             $isAdmin = Teams::using($companyId, function () use ($editor) {
                 $editor->unsetRelation('roles');

@@ -171,6 +171,10 @@ class CompanyBackupController extends BackupController
 
     private function adminCompanies(User $user)
     {
+        if ($user->isSuperadmin()) {
+            return Company::query()->orderBy('business_name')->get();
+        }
+
         return $user->companies()->wherePivot('active', true)->orderBy('companies.business_name')->get()
             ->filter(fn (Company $company) => Teams::forUserIn(
                 $user,
@@ -185,8 +189,8 @@ class CompanyBackupController extends BackupController
         $companyId ??= $this->companyFor($request)->id;
         $user = $request->user();
         abort_unless(
-            $user->belongsToCompany($companyId)
-                && Teams::forUserIn($user, $companyId, fn (User $u) => $u->hasRole('Administrador')),
+            $user->isSuperadmin() || ($user->belongsToCompany($companyId)
+                && Teams::forUserIn($user, $companyId, fn (User $u) => $u->hasRole('Administrador'))),
             403,
             'Solo un administrador activo de la empresa puede manejar sus copias de seguridad.',
         );

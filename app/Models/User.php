@@ -15,7 +15,7 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Facades\Schema;
 
-#[Hidden(['password', 'remember_token'])]
+#[Hidden(['password', 'remember_token', 'is_superadmin'])]
 class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
@@ -33,7 +33,13 @@ class User extends Authenticatable
             'password' => 'hashed',
             'is_seller' => 'boolean',
             'active' => 'boolean',
+            'is_superadmin' => 'boolean',
         ];
+    }
+
+    public function isSuperadmin(): bool
+    {
+        return (bool) $this->is_superadmin;
     }
 
     /**

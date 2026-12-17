@@ -181,6 +181,9 @@ class CompanyBackupImporter extends BackupImporter
 
                                     continue;
                                 }
+                                if ($table === 'users' && isset($columns['is_superadmin'])) {
+                                    $row['is_superadmin'] = false;
+                                }
                                 foreach ($row as $key => $value) {
                                     if (is_string($value)) {
                                         $row[$key] = match ($modes[$key] ?? null) {
@@ -281,11 +284,22 @@ class CompanyBackupImporter extends BackupImporter
                     }
 
                     $kind = $restoreTables[$table];
+                    if ($table === 'users' && (
+                        filter_var($row['is_superadmin'] ?? false, FILTER_VALIDATE_BOOLEAN)
+                        || (! empty($row['email']) && DB::table('users')->where('is_superadmin', true)
+                            ->whereRaw('LOWER(email) = ?', [mb_strtolower((string) $row['email'])])->exists())
+                    )) {
+                        continue;
+                    }
                     if ($kind === 'company') {
                         if ($table === 'companies' && (int) ($row['id'] ?? 0) !== $sourceCompanyId) {
                             continue;
                         }
                         if ($table !== 'companies' && (int) ($row['company_id'] ?? 0) !== $sourceCompanyId) {
+                            continue;
+                        }
+                        if ($table === 'company_user'
+                            && ! isset($ownedKeys['users']['id'][(string) ($row['user_id'] ?? '')])) {
                             continue;
                         }
                     } elseif ($kind === 'pivot') {

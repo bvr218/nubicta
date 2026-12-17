@@ -18,8 +18,11 @@ return new class extends Migration
             $table->string('xml_path')->nullable()->after('cune');
             $table->string('dian_message', 500)->nullable()->after('xml_path');
         });
+        $periodExpression = DB::connection()->getDriverName() === 'sqlite'
+            ? "strftime('%Y-%m', generated_at)"
+            : "DATE_FORMAT(generated_at, '%Y-%m')";
         DB::table('payroll_documents')->whereIn('type', ['Soporte de pago', 'Nota de ajuste'])->whereNull('period')
-            ->update(['period' => DB::raw("DATE_FORMAT(generated_at, '%Y-%m')")]);
+            ->update(['period' => DB::raw($periodExpression)]);
     }
 
     public function down(): void
