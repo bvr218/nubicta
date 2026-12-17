@@ -3,6 +3,7 @@
 namespace Tests\Feature\Multiempresa;
 
 use App\Events\BackupRestored;
+use App\Jobs\BuildCompanyBackup;
 use App\Jobs\RestoreCompanyBackup;
 use App\Models\Backup;
 use App\Models\Company;
@@ -26,7 +27,7 @@ use Spatie\Permission\PermissionRegistrar;
 use Tests\TestCase;
 use ZipArchive;
 
-/** Copias de seguridad de toda la instalación: solo las maneja quien administra todas las empresas. */
+/** Copias de seguridad aisladas por empresa para cada empresa donde el usuario es administrador. */
 class RespaldoMultiempresaTest extends TestCase
 {
     use RefreshDatabase;
@@ -110,7 +111,7 @@ class RespaldoMultiempresaTest extends TestCase
 
         $backup = Backup::query()->create([
             'kind' => 'respaldo', 'status' => 'listo', 'path' => 'backups/respaldo.zip',
-            'user_id' => $admin->id, 'user_name' => $admin->name,
+            'company_id' => $this->uno->id, 'user_id' => $admin->id, 'user_name' => $admin->name,
         ]);
         Storage::disk('local')->put($backup->path, 'zip');
 
@@ -122,11 +123,30 @@ class RespaldoMultiempresaTest extends TestCase
         ]);
         $backup = Backup::query()->create([
             'kind' => 'respaldo', 'status' => 'listo', 'path' => 'backups/respaldo-natural.zip',
-            'user_id' => $admin->id, 'user_name' => $admin->name,
+            'company_id' => $this->uno->id, 'user_id' => $admin->id, 'user_name' => $admin->name,
         ]);
         Storage::disk('local')->put($backup->path, 'zip');
 
         $filename = 'ana-perez-respaldo-'.$backup->created_at->format('Ymd-His').'-'.$backup->id.'.zip';
+        $this->enUno($admin)->get("/configuracion/respaldos/{$backup->id}/descargar")->assertDownload($filename);
+    }
+
+    public function test_admin_puede_descargar_desde_el_historial_un_respaldo_de_otra_empresa_admin(): void
+    {
+        $admin = $this->usuario([$this->uno->id => true, $this->dos->id => true]);
+        $this->rolEn($admin, $this->uno->id, 'Administrador');
+        $this->rolEn($admin, $this->dos->id, 'Administrador');
+        $backup = Backup::query()->create([
+            'kind' => 'respaldo',
+            'status' => 'listo',
+            'path' => 'backups/empresa-dos.zip',
+            'company_id' => $this->dos->id,
+            'user_id' => $admin->id,
+            'user_name' => $admin->name,
+        ]);
+        Storage::disk('local')->put($backup->path, 'zip');
+
+        $filename = 'empresa-dos-respaldo-'.$backup->created_at->format('Ymd-His').'-'.$backup->id.'.zip';
         $this->enUno($admin)->get("/configuracion/respaldos/{$backup->id}/descargar")->assertDownload($filename);
     }
 
@@ -137,10 +157,82 @@ class RespaldoMultiempresaTest extends TestCase
         $this->rolEn($admin, $this->uno->id, 'Administrador');
 
         $this->enUno($admin)->post('/configuracion/respaldos', [
+            'company_ids' => [$this->uno->id],
             'password' => 'segura123', 'password_confirmation' => 'segura123',
         ])->assertRedirect();
 
-        $this->assertSame('Manual de Empresa Uno', Backup::query()->firstOrFail()->label);
+        $backup = Backup::query()->firstOrFail();
+        $this->assertSame('Manual de Empresa Uno', $backup->label);
+        $this->assertSame($this->uno->id, (int) $backup->company_id);
+    }
+
+    public function test_admin_selecciona_varias_empresas_y_crea_un_respaldo_por_empresa(): void
+    {
+        Queue::fake();
+        $admin = $this->usuario([$this->uno->id => true, $this->dos->id => true]);
+        $this->rolEn($admin, $this->uno->id, 'Administrador');
+        $this->rolEn($admin, $this->dos->id, 'Administrador');
+
+        $this->enUno($admin)->get('/configuracion/respaldos')->assertOk()->assertInertia(
+            fn ($page) => $page->where('currentCompanyId', $this->uno->id)->has('backupCompanies', 2)
+        );
+
+        $this->enUno($admin)->post('/configuracion/respaldos', [
+            'company_ids' => [$this->uno->id, $this->dos->id],
+            'password' => 'segura123',
+            'password_confirmation' => 'segura123',
+        ])->assertRedirect();
+
+        $backups = Backup::query()->where('kind', 'respaldo')->orderBy('company_id')->get();
+        $this->assertCount(2, $backups);
+        $this->assertSame([$this->uno->id, $this->dos->id], $backups->pluck('company_id')->map(fn ($id) => (int) $id)->all());
+        $this->assertSame(['Manual de Empresa Uno', 'Manual de Empresa Dos'], $backups->pluck('label')->all());
+        Queue::assertPushed(BuildCompanyBackup::class, fn (BuildCompanyBackup $job) => $job->companyId === $this->uno->id && $job->password === 'segura123');
+        Queue::assertPushed(BuildCompanyBackup::class, fn (BuildCompanyBackup $job) => $job->companyId === $this->dos->id && $job->password === 'segura123');
+        Queue::assertPushed(BuildCompanyBackup::class, 2);
+        $this->enUno($admin)->get('/configuracion/respaldos')->assertOk()->assertInertia(
+            fn ($page) => $page->has('backups', 2)
+        );
+    }
+
+    public function test_job_respalda_otra_empresa_aunque_no_sea_la_company_id_principal_del_usuario(): void
+    {
+        $admin = $this->usuario([$this->uno->id => true, $this->dos->id => true]);
+        $this->rolEn($admin, $this->uno->id, 'Administrador');
+        $this->rolEn($admin, $this->dos->id, 'Administrador');
+        $backup = Backup::query()->create([
+            'kind' => 'respaldo',
+            'company_id' => $this->dos->id,
+            'user_id' => $admin->id,
+            'user_name' => $admin->name,
+        ]);
+        $exporter = \Mockery::mock(CompanyBackupExporter::class);
+        $exporter->shouldReceive('exportForCompany')->once()->withArgs(
+            fn (Backup $queuedBackup, string $password, int $companyId) => $queuedBackup->is($backup)
+                && $password === 'segura123'
+                && $companyId === $this->dos->id
+        );
+
+        (new BuildCompanyBackup($backup->id, 'segura123', $this->dos->id))->handle($exporter);
+
+        $this->assertSame('procesando', $backup->fresh()->status);
+    }
+
+    public function test_no_se_puede_incluir_una_empresa_donde_no_es_administrador(): void
+    {
+        Queue::fake();
+        $admin = $this->usuario([$this->uno->id => true, $this->dos->id => true]);
+        $this->rolEn($admin, $this->uno->id, 'Administrador');
+        $this->rolEn($admin, $this->dos->id, 'Vendedor');
+
+        $this->enUno($admin)->post('/configuracion/respaldos', [
+            'company_ids' => [$this->uno->id, $this->dos->id],
+            'password' => 'segura123',
+            'password_confirmation' => 'segura123',
+        ])->assertSessionHasErrors('company_ids');
+
+        $this->assertSame(0, Backup::query()->count());
+        Queue::assertNothingPushed();
     }
 
     public function test_respaldo_automatico_muestra_el_nombre_de_la_empresa_y_se_marca_si_falla(): void
@@ -148,7 +240,7 @@ class RespaldoMultiempresaTest extends TestCase
         $admin = $this->usuario([$this->uno->id => true]);
         $restore = Backup::query()->create([
             'kind' => 'restaurar', 'status' => 'pendiente', 'label' => 'Respaldo de Empresa Uno',
-            'path' => 'imports/restaurar.zip', 'user_id' => $admin->id, 'user_name' => $admin->name,
+            'path' => 'imports/restaurar.zip', 'company_id' => $this->uno->id, 'user_id' => $admin->id, 'user_name' => $admin->name,
         ]);
         Storage::disk('local')->put($restore->path, 'zip');
 
@@ -179,14 +271,14 @@ class RespaldoMultiempresaTest extends TestCase
         $this->rolEn($admin, $this->uno->id, 'Administrador');
 
         $backup = Backup::query()->create([
-            'kind' => 'respaldo', 'label' => 'Manual', 'user_id' => $admin->id, 'user_name' => $admin->name,
+            'kind' => 'respaldo', 'label' => 'Manual', 'company_id' => $this->uno->id, 'user_id' => $admin->id, 'user_name' => $admin->name,
         ]);
         app(CompanyBackupExporter::class)->exportForCompany($backup, self::CLAVE, $this->uno->id);
         $this->assertSame('listo', $backup->fresh()->status);
 
         $restore = Backup::query()->create([
             'kind' => 'restaurar', 'status' => 'pendiente', 'label' => 'Restaurar prueba',
-            'path' => $backup->path, 'user_id' => $admin->id, 'user_name' => $admin->name,
+            'path' => $backup->path, 'company_id' => $this->uno->id, 'user_id' => $admin->id, 'user_name' => $admin->name,
         ]);
         app(CompanyBackupImporter::class)->importForCompany(
             $restore,
@@ -218,17 +310,29 @@ class RespaldoMultiempresaTest extends TestCase
         return array_values(array_map(fn ($l) => json_decode($l, true), $lines));
     }
 
-    public function test_admin_de_una_sola_empresa_no_puede_respaldar(): void
+    public function test_admin_de_una_sola_empresa_solo_puede_respaldar_esa_empresa(): void
     {
+        Queue::fake();
         $admin = $this->usuario([$this->uno->id => true, $this->dos->id => true]);
         $this->rolEn($admin, $this->uno->id, 'Administrador');
         $this->rolEn($admin, $this->dos->id, 'Vendedor');
 
-        $mensaje = 'Solo quien es administrador en todas las empresas puede manejar las copias de seguridad.';
-        $this->enUno($admin)->getJson('/configuracion/respaldos')->assertForbidden()->assertJson(['message' => $mensaje]);
-        $this->enUno($admin)->post('/configuracion/respaldos', ['password' => 'segura123', 'password_confirmation' => 'segura123'])->assertForbidden();
+        $this->enUno($admin)->get('/configuracion/respaldos')->assertOk()->assertInertia(
+            fn ($page) => $page->where('currentCompanyId', $this->uno->id)->has('backupCompanies', 1)
+        );
+        $this->enUno($admin)->post('/configuracion/respaldos', [
+            'company_ids' => [$this->dos->id],
+            'password' => 'segura123',
+            'password_confirmation' => 'segura123',
+        ])->assertSessionHasErrors('company_ids');
         $this->assertSame(0, Backup::query()->count());
         $this->assertFalse(Teams::isAdminEverywhere($admin));
+        $this->enUno($admin)->post('/configuracion/respaldos', [
+            'company_ids' => [$this->uno->id],
+            'password' => 'segura123',
+            'password_confirmation' => 'segura123',
+        ])->assertRedirect();
+        $this->assertSame($this->uno->id, (int) Backup::query()->value('company_id'));
 
         // Administrador en las dos pero sin membresía activa en una: tampoco.
         $inactivo = $this->usuario([$this->uno->id => true, $this->dos->id => false]);

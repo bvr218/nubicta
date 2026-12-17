@@ -16,7 +16,10 @@ class CompanyBackupExporter extends BackupExporter
 {
     public function exportForCompany(Backup $backup, string $password, int $companyId): void
     {
-        if (! DB::table('users')->where('id', $backup->user_id)->where('company_id', $companyId)->exists()) {
+        $belongsToCompany = $backup->company_id !== null
+            ? (int) $backup->company_id === $companyId
+            : DB::table('users')->where('id', $backup->user_id)->where('company_id', $companyId)->exists();
+        if (! $belongsToCompany) {
             throw new RuntimeException('El respaldo no pertenece a la empresa solicitada.');
         }
 

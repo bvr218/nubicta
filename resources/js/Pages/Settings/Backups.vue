@@ -4,18 +4,39 @@ import { Head, router, useForm, usePage } from '@inertiajs/vue3';
 import PageHeader from '../../Components/PageHeader.vue';
 import { confirmDialog } from '../../composables/dialog';
 
-const props = defineProps({ backups: Array, busy: Boolean, retentionDays: Number, maxUpload: Number, canRestore: Boolean });
+const props = defineProps({
+    backups: Array,
+    busy: Boolean,
+    retentionDays: Number,
+    maxUpload: Number,
+    canRestore: Boolean,
+    backupCompanies: { type: Array, default: () => [] },
+    currentCompanyId: Number,
+    busyCompanyIds: { type: Array, default: () => [] },
+});
 const page = usePage();
-const make = useForm({ password: '', password_confirmation: '' });
+const make = useForm({
+    company_ids: props.backupCompanies.some((company) => company.id === props.currentCompanyId) ? [props.currentCompanyId] : [],
+    password: '',
+    password_confirmation: '',
+});
 const restore = useForm({ file: null, password: '', my_password: '', confirm: '' });
 const fileInput = ref(null);
 const STATUS = { pendiente: 'En cola', procesando: 'Procesando…', listo: 'Listo', error: 'Error' };
 const size = (b) => (b ? (b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.ceil(b / 1024) + ' KB') : '');
+const isCompanyBusy = (companyId) => props.busyCompanyIds.includes(Number(companyId));
+const selectedCompanyBusy = () => make.company_ids.some(isCompanyBusy);
+const selectedCompanyNames = () => props.backupCompanies
+    .filter((company) => make.company_ids.includes(company.id))
+    .map((company) => company.name)
+    .join(', ');
+const selectAllCompanies = () => { make.company_ids = props.backupCompanies.map((company) => company.id); };
+const deselectAllCompanies = () => { make.company_ids = []; };
 
 let timer = null;
 const poll = () => {
     clearInterval(timer);
-    if (props.busy) timer = setInterval(() => router.reload({ only: ['backups', 'busy'] }), 4000);
+    if (props.busy) timer = setInterval(() => router.reload({ only: ['backups', 'busy', 'busyCompanyIds'] }), 4000);
 };
 onMounted(poll);
 watch(() => props.busy, poll);
@@ -45,13 +66,35 @@ async function remove(b) {
                 Incluye toda la información de la empresa: terceros, productos, documentos, contabilidad, nómina, configuración, usuarios y archivos
                 (certificado digital, XML y adjuntos). Sirve para guardarla por tu cuenta o pasarte entre Nubicta nube y Nubicta privado.
             </p>
-            <p class="mt-2 text-[12px] text-muted">El archivo queda cifrado con la contraseña que pongas aquí; sin ella no se puede abrir ni restaurar. Guárdala bien.</p>
+            <p class="mt-2 text-[12px] text-muted">Cada archivo queda cifrado con la contraseña que pongas aquí; sin ella no se pueden abrir ni restaurar. Guárdala bien.</p>
+            <div v-if="backupCompanies.length > 1" class="mt-3">
+                <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
+                    <label for="backup-companies" class="font-semibold">Empresas a respaldar</label>
+                    <div class="flex gap-3">
+                        <button type="button" class="s-btn-link" @click="selectAllCompanies">Seleccionar todo</button>
+                        <button type="button" class="s-btn-link" @click="deselectAllCompanies">Deseleccionar todo</button>
+                    </div>
+                </div>
+                <details class="relative">
+                    <summary id="backup-companies" class="s-input flex min-h-[38px] w-full cursor-pointer items-center list-none">
+                        <span class="truncate">{{ selectedCompanyNames() }}</span>
+                    </summary>
+                    <div class="absolute z-20 mt-1 max-h-[200px] w-full overflow-y-auto rounded border border-line bg-white shadow-lg">
+                        <label v-for="company in backupCompanies" :key="company.id" class="flex h-10 shrink-0 cursor-pointer items-center gap-2 px-3 hover:bg-[#f4f6f8]">
+                            <input v-model="make.company_ids" type="checkbox" :value="company.id" class="accent-primary" />
+                            <span>{{ company.name }}</span>
+                        </label>
+                    </div>
+                </details>
+                <p class="mt-1 text-[11px] text-muted">Puedes seleccionar varias empresas. Se generará un ZIP distinto para cada una.</p>
+                <p v-if="make.errors.company_ids" class="s-error">{{ make.errors.company_ids }}</p>
+            </div>
             <div class="mt-3 grid gap-2 sm:grid-cols-2">
                 <input v-model="make.password" type="password" autocomplete="new-password" placeholder="Contraseña del respaldo (8+)" class="s-input h-[32px]" />
                 <input v-model="make.password_confirmation" type="password" autocomplete="new-password" placeholder="Repite la contraseña" class="s-input h-[32px]" />
             </div>
             <p v-if="make.errors.password" class="s-error">{{ make.errors.password }}</p>
-            <button type="submit" class="s-btn s-btn-primary mt-3" :disabled="make.processing || busy"><Icon icon="download" /> Generar respaldo</button>
+            <button type="submit" class="s-btn s-btn-primary mt-3" :disabled="make.processing || !make.company_ids.length || selectedCompanyBusy()"><Icon icon="download" /> Generar respaldo</button>
         </form>
 
         <form v-if="canRestore" class="s-card p-[18px] text-[13px] text-[#34495e]" @submit.prevent="upload">
@@ -71,7 +114,7 @@ async function remove(b) {
             <p v-if="restore.errors.my_password" class="s-error">{{ restore.errors.my_password }}</p>
             <input v-model="restore.confirm" placeholder="Escribe RESTAURAR" class="s-input mt-2 h-[32px] sm:w-[220px]" />
             <p v-if="restore.errors.confirm" class="s-error">{{ restore.errors.confirm }}</p>
-            <button type="submit" class="s-btn s-btn-outline mt-3 border-[#c62828] text-[#c62828]" :disabled="restore.processing || busy || !restore.file">
+            <button type="submit" class="s-btn s-btn-outline mt-3 border-[#c62828] text-[#c62828]" :disabled="restore.processing || isCompanyBusy(currentCompanyId) || !restore.file">
                 {{ restore.processing ? `Subiendo ${restore.progress?.percentage ?? 0}%…` : 'Restaurar' }}
             </button>
         </form>

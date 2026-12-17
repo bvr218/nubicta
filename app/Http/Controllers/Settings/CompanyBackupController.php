@@ -9,8 +9,10 @@ use App\Models\Company;
 use App\Models\User;
 use App\Services\Backup\BackupImporter;
 use App\Services\Backup\CompanyBackupImporter;
+use App\Support\Multiempresa\Teams;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -24,16 +26,31 @@ class CompanyBackupController extends BackupController
     public function index(Request $request): Response
     {
         $this->authorizeCompanyAdmin($request);
-        $companyId = $this->companyFor($request)->id;
-        $companyUserIds = User::query()->select('id')->where('company_id', $companyId);
+        $company = $this->companyFor($request);
+        $adminCompanies = $this->adminCompanies($request->user());
+        $companyIds = $adminCompanies->modelKeys();
+        $legacyUserIds = User::query()->select('id')->where('company_id', $company->id);
+        $backups = Backup::query()->where(function ($query) use ($companyIds, $legacyUserIds) {
+            $query->whereIn('company_id', $companyIds)
+                ->orWhere(fn ($legacy) => $legacy->whereNull('company_id')->whereIn('user_id', $legacyUserIds));
+        });
+        $busyCompanyIds = Backup::query()->whereIn('company_id', $companyIds)->whereIn('status', ['pendiente', 'procesando'])
+            ->pluck('company_id')->map(fn ($id) => (int) $id)->all();
+        if (Backup::query()->whereNull('company_id')->whereIn('user_id', $legacyUserIds)
+            ->whereIn('status', ['pendiente', 'procesando'])->exists()) {
+            $busyCompanyIds[] = (int) $company->id;
+        }
 
         return Inertia::render('Settings/Backups', [
-            'backups' => Backup::query()->whereIn('user_id', $companyUserIds)->latest('id')->limit(30)->get()->map(fn (Backup $b) => [
+            'backups' => $backups->latest('id')->limit(30)->get()->map(fn (Backup $b) => [
                 'id' => $b->id, 'kind' => $b->kind, 'status' => $b->status, 'label' => $b->label, 'size' => $b->size, 'summary' => $b->summary,
                 'message' => $b->message, 'user' => $b->user_name, 'created_at' => $b->created_at->format('d/m/Y H:i'),
                 'downloadable' => $b->kind === 'respaldo' && $b->status === 'listo' && $b->path,
             ]),
-            'busy' => Backup::query()->whereIn('user_id', $companyUserIds)->whereIn('status', ['pendiente', 'procesando'])->exists(),
+            'backupCompanies' => $adminCompanies->map(fn (Company $c) => ['id' => (int) $c->id, 'name' => $c->business_name])->values(),
+            'currentCompanyId' => (int) $company->id,
+            'busyCompanyIds' => array_values(array_unique($busyCompanyIds)),
+            'busy' => $busyCompanyIds !== [],
             'retentionDays' => config('backup.retention_days'),
             'maxUpload' => $this->companyMaxUploadMb(),
             'canRestore' => $this->canRestore(),
@@ -43,25 +60,45 @@ class CompanyBackupController extends BackupController
     public function store(Request $request): RedirectResponse
     {
         $this->authorizeCompanyAdmin($request);
-        $company = $this->companyFor($request);
-        $companyId = $company->id;
-        $data = $request->validate(['password' => ['required', 'string', 'min:8', 'confirmed']], [], ['password' => 'contraseña del respaldo']);
-        $this->ensureCompanyIdle($companyId);
-        $backup = Backup::query()->create([
-            'kind' => 'respaldo', 'label' => 'Manual de '.$company->business_name,
-            'user_id' => $request->user()->id, 'user_name' => $request->user()->name,
-        ]);
-        $this->queue(new BuildCompanyBackup($backup->id, $data['password'], $companyId));
+        $data = $request->validate([
+            'password' => ['required', 'string', 'min:8', 'confirmed'],
+            'company_ids' => ['required', 'array', 'min:1'],
+            'company_ids.*' => ['required', 'integer', 'distinct'],
+        ], [], ['password' => 'contraseña del respaldo', 'company_ids' => 'empresas']);
+        $adminCompanies = $this->adminCompanies($request->user())->keyBy('id');
+        $companyIds = array_values(array_unique(array_map('intval', $data['company_ids'])));
+        if (array_diff($companyIds, $adminCompanies->keys()->map(fn ($id) => (int) $id)->all())) {
+            throw ValidationException::withMessages(['company_ids' => 'Solo puedes respaldar empresas donde eres administrador activo.']);
+        }
+        foreach ($companyIds as $companyId) {
+            $this->ensureCompanyIdle($companyId);
+        }
 
-        return back()->with('success', 'Estamos generando tu respaldo. Puedes seguir trabajando; aparecerá aquí para descargar.');
+        $backups = DB::transaction(fn () => collect($companyIds)->map(function (int $companyId) use ($adminCompanies, $request) {
+            $company = $adminCompanies->get($companyId);
+
+            return Backup::query()->create([
+                'kind' => 'respaldo',
+                'company_id' => $companyId,
+                'label' => 'Manual de '.$company->business_name,
+                'user_id' => $request->user()->id,
+                'user_name' => $request->user()->name,
+            ]);
+        }));
+        foreach ($backups as $backup) {
+            $this->queue(new BuildCompanyBackup($backup->id, $data['password'], (int) $backup->company_id));
+        }
+
+        return back()->with('success', count($backups).' respaldo(s) en cola. Cada empresa tendrá su propio archivo y enlace de descarga.');
     }
 
     public function download(Request $request, Backup $backup): StreamedResponse
     {
-        $this->authorizeCompanyAdmin($request);
-        $company = $this->companyFor($request);
-        abort_unless($this->belongsToCompany($backup, $company->id), 404);
+        $companyId = $backup->company_id !== null ? (int) $backup->company_id : $this->companyFor($request)->id;
+        $this->authorizeCompanyAdmin($request, $companyId);
+        abort_unless($this->belongsToCompany($backup, $companyId), 404);
         abort_unless($backup->kind === 'respaldo' && $backup->status === 'listo' && $backup->path, 404);
+        $company = Company::query()->findOrFail($companyId);
 
         $companyName = trim((string) $company->trade_name);
         if ($companyName === '') {
@@ -103,7 +140,8 @@ class CompanyBackupController extends BackupController
             throw ValidationException::withMessages(['password' => $e->getMessage()]);
         }
         $backup = Backup::query()->create([
-            'kind' => 'restaurar', 'label' => 'Respaldo de '.($manifest['company']['name'] ?? '?').' del '.substr((string) ($manifest['created_at'] ?? ''), 0, 10),
+            'kind' => 'restaurar', 'company_id' => $company->id,
+            'label' => 'Respaldo de '.($manifest['company']['name'] ?? '?').' del '.substr((string) ($manifest['created_at'] ?? ''), 0, 10),
             'path' => $path, 'user_id' => $request->user()->id, 'user_name' => $request->user()->name,
         ]);
         $this->queue(new RestoreCompanyBackup(
@@ -119,8 +157,9 @@ class CompanyBackupController extends BackupController
 
     public function destroy(Request $request, Backup $backup): RedirectResponse
     {
-        $this->authorizeCompanyAdmin($request);
-        abort_unless($this->belongsToCompany($backup, $this->companyFor($request)->id), 404);
+        $companyId = $backup->company_id !== null ? (int) $backup->company_id : $this->companyFor($request)->id;
+        $this->authorizeCompanyAdmin($request, $companyId);
+        abort_unless($this->belongsToCompany($backup, $companyId), 404);
         abort_if(in_array($backup->status, ['pendiente', 'procesando'], true), 422);
         if ($backup->path) {
             Storage::disk(config('backup.disk'))->delete($backup->path);
@@ -130,9 +169,27 @@ class CompanyBackupController extends BackupController
         return back()->with('success', 'Respaldo eliminado.');
     }
 
-    private function authorizeCompanyAdmin(Request $request): void
+    private function adminCompanies(User $user)
     {
-        abort_unless($request->user()->hasRole('Administrador'), 403, 'Solo un administrador puede manejar las copias de seguridad.');
+        return $user->companies()->wherePivot('active', true)->orderBy('companies.business_name')->get()
+            ->filter(fn (Company $company) => Teams::forUserIn(
+                $user,
+                (int) $company->id,
+                fn (User $u) => $u->hasRole('Administrador'),
+            ))
+            ->values();
+    }
+
+    private function authorizeCompanyAdmin(Request $request, ?int $companyId = null): void
+    {
+        $companyId ??= $this->companyFor($request)->id;
+        $user = $request->user();
+        abort_unless(
+            $user->belongsToCompany($companyId)
+                && Teams::forUserIn($user, $companyId, fn (User $u) => $u->hasRole('Administrador')),
+            403,
+            'Solo un administrador activo de la empresa puede manejar sus copias de seguridad.',
+        );
     }
 
     private function companyFor(Request $request): Company
@@ -145,16 +202,22 @@ class CompanyBackupController extends BackupController
 
     private function belongsToCompany(Backup $backup, int $companyId): bool
     {
+        if ($backup->company_id !== null) {
+            return (int) $backup->company_id === $companyId;
+        }
+
         return User::query()->whereKey($backup->user_id)->where('company_id', $companyId)->exists();
     }
 
     private function ensureCompanyIdle(int $companyId): void
     {
-        $companyUserIds = User::query()->select('id')->where('company_id', $companyId);
-        Backup::query()->whereIn('user_id', $companyUserIds)->whereIn('status', ['pendiente', 'procesando'])
+        $legacyUserIds = User::query()->select('id')->where('company_id', $companyId);
+        $scope = fn ($query) => $query->where('company_id', $companyId)
+            ->orWhere(fn ($legacy) => $legacy->whereNull('company_id')->whereIn('user_id', $legacyUserIds));
+        Backup::query()->where($scope)->whereIn('status', ['pendiente', 'procesando'])
             ->where('updated_at', '<', now()->subHours(2))->update(['status' => 'error', 'message' => 'Se interrumpió.']);
-        if (Backup::query()->whereIn('user_id', $companyUserIds)->whereIn('status', ['pendiente', 'procesando'])->exists()) {
-            throw ValidationException::withMessages(['password' => 'Ya hay un respaldo o una restauración en curso. Espera a que termine.']);
+        if (Backup::query()->where($scope)->whereIn('status', ['pendiente', 'procesando'])->exists()) {
+            throw ValidationException::withMessages(['password' => 'Ya hay un respaldo o una restauración en curso para una de las empresas seleccionadas. Espera a que termine.']);
         }
     }
 

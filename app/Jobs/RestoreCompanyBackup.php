@@ -36,12 +36,15 @@ class RestoreCompanyBackup implements ShouldBeEncrypted, ShouldQueue
     public function handle(CompanyBackupExporter $exporter, CompanyBackupImporter $importer): void
     {
         $restore = Backup::query()->find($this->backupId);
-        $belongsToCompany = $restore && User::query()->whereKey($restore->user_id)->where('company_id', $this->companyId)->exists();
+        $belongsToCompany = $restore && (
+            ($restore->company_id !== null && (int) $restore->company_id === $this->companyId)
+            || ($restore->company_id === null && User::query()->whereKey($restore->user_id)->where('company_id', $this->companyId)->exists())
+        );
         if (! $restore || ! $belongsToCompany || $restore->status !== 'pendiente') {
             return;
         }
         @set_time_limit(0);
-        $restore->update(['status' => 'procesando']);
+        $restore->update(['status' => 'procesando', 'company_id' => $this->companyId]);
         $user = User::query()->findOrFail($this->userId);
         $company = Company::query()->findOrFail($this->companyId);
         $disk = Storage::disk(config('backup.disk'));
@@ -50,7 +53,7 @@ class RestoreCompanyBackup implements ShouldBeEncrypted, ShouldQueue
         $safety = Backup::query()->create([
             'kind' => 'respaldo', 'status' => 'procesando',
             'label' => 'Automático antes de restaurar de '.$company->business_name,
-            'user_id' => $user->id, 'user_name' => $user->name,
+            'user_id' => $user->id, 'user_name' => $user->name, 'company_id' => $this->companyId,
         ]);
         $exporter->exportForCompany($safety, $this->password, $this->companyId);
 
@@ -74,9 +77,15 @@ class RestoreCompanyBackup implements ShouldBeEncrypted, ShouldQueue
     public function failed(\Throwable $e): void
     {
         $companyUserIds = User::query()->select('id')->where('company_id', $this->companyId);
-        Backup::query()->whereKey($this->backupId)->whereIn('user_id', $companyUserIds)
+        Backup::query()->whereKey($this->backupId)->where(function ($query) use ($companyUserIds) {
+            $query->where('company_id', $this->companyId)
+                ->orWhere(fn ($legacy) => $legacy->whereNull('company_id')->whereIn('user_id', $companyUserIds));
+        })
             ->update(['status' => 'error', 'message' => mb_substr($e->getMessage(), 0, 500), 'finished_at' => now()]);
-        Backup::query()->whereIn('user_id', $companyUserIds)->where('status', 'procesando')
+        Backup::query()->where(function ($query) use ($companyUserIds) {
+            $query->where('company_id', $this->companyId)
+                ->orWhere(fn ($legacy) => $legacy->whereNull('company_id')->whereIn('user_id', $companyUserIds));
+        })->where('status', 'procesando')
             ->where('label', 'like', 'Automático antes de restaurar de %')
             ->update(['status' => 'error', 'message' => 'Se interrumpió.']);
     }
