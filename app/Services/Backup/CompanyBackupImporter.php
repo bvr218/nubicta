@@ -732,13 +732,13 @@ class CompanyBackupImporter extends BackupImporter
         return 'row:'.hash('sha256', json_encode($row, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
     }
 
-    private function open(string $zipPath, string $password): ZipArchive
+    private function open(string $zipPath, string $zipword): ZipArchive
     {
         $zip = new ZipArchive;
         if ($zip->open($zipPath) !== true) {
             throw new RuntimeException('El archivo no es un ZIP válido.');
         }
-        $zip->setPassword($password);
+        $zip->setPassword($zipword);
 
         return $zip;
     }
