@@ -18,15 +18,20 @@ class ComplianceCheck
     public function period(string $from, string $to): array
     {
         $cid = CurrentCompany::id();
-        $sales = DB::table('sales_documents')->where('company_id', $cid)->whereBetween('date', [$from, $to])->whereIn('type', ['FV', 'ND', 'NC'])
-            ->whereNull('annulled_at')->selectRaw("sum(case when type = 'NC' then -1 else 1 end * subtotal) base")->first();
+        $salesDocuments = DB::table('sales_documents')->where('company_id', $cid)->whereBetween('date', [$from, $to])
+            ->whereIn('type', ['FV', 'ND', 'NC'])->whereNull('annulled_at');
+        $sales = (clone $salesDocuments)->selectRaw("sum(case when type = 'NC' then -1 else 1 end * subtotal) base")->first();
+        $salesDiscounts = (float) DB::table('ledger_lines')->where('company_id', $cid)->whereBetween('date', [$from, $to])
+            ->where('account_code', config('accounting.defaults.sales_discounts'))
+            ->whereIn('document', (clone $salesDocuments)->select('name'))
+            ->selectRaw('coalesce(sum(debit) - sum(credit), 0) v')->value('v');
         // Comprobantes que solo trasladan saldo entre subcuentas (p. ej. el cierre de IVA): sus débitos y créditos en la cuenta se anulan.
         $transfers = fn (string $prefix) => DB::table('ledger_lines')->where('company_id', $cid)->whereBetween('date', [$from, $to])->where('account_code', 'like', "$prefix%")
             ->groupBy('document')->havingRaw('sum(debit) > 0 and sum(credit) > 0 and abs(sum(credit) - sum(debit)) < 1')->pluck('document');
         $ledger = fn (string $prefix, string $expr) => (float) DB::table('ledger_lines')->where('company_id', $cid)->whereBetween('date', [$from, $to])
             ->where('account_code', 'like', "$prefix%")->where('document', 'not like', 'CC-998-%')->whereNotIn('document', $transfers($prefix))
             ->selectRaw("coalesce($expr, 0) v")->value('v');
-        $income = $ledger('41', 'sum(credit) - sum(debit)');
+        $income = $ledger('41', 'sum(credit) - sum(debit)') - $salesDiscounts;
         [$vatOut, $vatIn] = $this->vat($cid, $from, $to, $transfers(config('exogena.iva')));
         $salesVat = $this->documentVat($cid, $from, $to, false);
         $purchaseVat = $this->documentVat($cid, $from, $to, true);
@@ -40,7 +45,7 @@ class ComplianceCheck
         $num = fn ($k) => isset($declared[$k]) && $declared[$k] !== '' ? (float) $declared[$k] : null;
 
         $rows = [
-            $this->row('Ingresos facturados (base de facturas y notas)', (float) $sales->base, $income, $num('ingresos'), 'Contabilidad: cuentas 41. Si no cuadra, revisa comprobantes manuales a ingresos o facturas sin contabilizar.'),
+            $this->row('Ingresos facturados (base de facturas y notas)', (float) $sales->base, $income, $num('ingresos'), 'Contabilidad: cuentas 41 menos los descuentos registrados en la cuenta de descuentos de ventas. Si no cuadra, revisa comprobantes manuales a ingresos o facturas sin contabilizar.'),
             $this->row('IVA generado', $salesVat, $vatOut, $num('iva_generado'), 'Documentos: impuestos de tipo IVA histórico; sin detalle se supone IVA el total de impuestos de la línea o del documento sin líneas. Contabilidad: IVA de la cuenta 2408 que mueven las ventas (las notas crédito lo restan).'),
             $this->row('IVA descontable', $purchaseVat, $vatIn, $num('iva_descontable'), 'Documentos: impuestos de tipo IVA histórico; sin detalle se supone IVA el total de impuestos de la línea o del documento sin líneas. Contabilidad: IVA de la cuenta 2408 que mueven las compras.'),
             ['concept' => 'Facturas de proveedores que ve la DIAN', 'documents' => $inboxCount, 'ledger' => $inboxCount - count($unregistered), 'declared' => null,

@@ -134,6 +134,26 @@ class ComplianceTest extends TestCase
         $this->assertEquals(-40000, $r['rows'][1]['diff']);
     }
 
+    public function test_period_check_accounts_for_sales_discounts_and_credit_note_reversals(): void
+    {
+        $contact = $this->contact('800000005', 'Cliente con descuentos');
+        SalesDocument::withoutGlobalScopes()->forceCreate(['company_id' => $this->company->id, 'type' => 'FV', 'number' => 3, 'name' => 'FV-1-3', 'date' => '2026-11-10',
+            'contact_id' => $contact->id, 'subtotal' => 1000000, 'discount' => 200000, 'tax_total' => 190000, 'total' => 1190000, 'balance' => 0]);
+        $this->ledger('2026-11-10', '413524', 0, 1200000, $contact->id, 'FV-1-3');
+        $this->ledger('2026-11-10', config('accounting.defaults.sales_discounts'), 200000, 0, $contact->id, 'FV-1-3');
+
+        SalesDocument::withoutGlobalScopes()->forceCreate(['company_id' => $this->company->id, 'type' => 'NC', 'number' => 1, 'name' => 'NC-1-1', 'date' => '2026-11-15',
+            'contact_id' => $contact->id, 'subtotal' => 100000, 'discount' => 20000, 'tax_total' => 19000, 'total' => 119000, 'balance' => 0]);
+        $this->ledger('2026-11-15', '413524', 120000, 0, $contact->id, 'NC-1-1');
+        $this->ledger('2026-11-15', config('accounting.defaults.sales_discounts'), 0, 20000, $contact->id, 'NC-1-1');
+
+        $row = app(ComplianceCheck::class)->period('2026-11-01', '2026-11-30')['rows'][0];
+
+        $this->assertEquals(900000, $row['documents']);
+        $this->assertEquals(900000, $row['ledger']);
+        $this->assertTrue($row['ok']);
+    }
+
     public function test_period_check_uses_historical_line_vat_and_fallbacks(): void
     {
         $contact = $this->contact('800000004', 'Proveedor y cliente');
