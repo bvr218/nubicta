@@ -32,15 +32,16 @@ class RespaldoMultiempresaTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const CLAVE = 'clave-del-respaldo';
-
     private Company $uno;
 
     private Company $dos;
 
+    private string $backupPassword;
+
     protected function setUp(): void
     {
         parent::setUp();
+        $this->backupPassword = bin2hex(random_bytes(16));
         CurrentCompany::set(null);
         Storage::fake('local');
         Storage::fake('public');
@@ -89,7 +90,7 @@ class RespaldoMultiempresaTest extends TestCase
     private function respaldar(): Backup
     {
         $backup = Backup::query()->create(['kind' => 'respaldo', 'label' => 'Manual']);
-        app(BackupExporter::class)->export($backup, self::CLAVE);
+        app(BackupExporter::class)->export($backup, $this->backupPassword);
 
         return $backup->fresh();
     }
@@ -98,7 +99,7 @@ class RespaldoMultiempresaTest extends TestCase
     {
         $zip = new ZipArchive;
         $this->assertTrue($zip->open(Storage::disk('local')->path($backup->path)));
-        $zip->setPassword(self::CLAVE);
+        $zip->setPassword($this->backupPassword);
 
         return $zip;
     }
@@ -158,7 +159,7 @@ class RespaldoMultiempresaTest extends TestCase
 
         $this->enUno($admin)->post('/configuracion/respaldos', [
             'company_ids' => [$this->uno->id],
-            'password' => 'segura123', 'password_confirmation' => 'segura123',
+            'password' => $this->backupPassword, 'password_confirmation' => $this->backupPassword,
         ])->assertRedirect();
 
         $backup = Backup::query()->firstOrFail();
@@ -179,16 +180,16 @@ class RespaldoMultiempresaTest extends TestCase
 
         $this->enUno($admin)->post('/configuracion/respaldos', [
             'company_ids' => [$this->uno->id, $this->dos->id],
-            'password' => 'segura123',
-            'password_confirmation' => 'segura123',
+            'password' => $this->backupPassword,
+            'password_confirmation' => $this->backupPassword,
         ])->assertRedirect();
 
         $backups = Backup::query()->where('kind', 'respaldo')->orderBy('company_id')->get();
         $this->assertCount(2, $backups);
         $this->assertSame([$this->uno->id, $this->dos->id], $backups->pluck('company_id')->map(fn ($id) => (int) $id)->all());
         $this->assertSame(['Manual de Empresa Uno', 'Manual de Empresa Dos'], $backups->pluck('label')->all());
-        Queue::assertPushed(BuildCompanyBackup::class, fn (BuildCompanyBackup $job) => $job->companyId === $this->uno->id && $job->password === 'segura123');
-        Queue::assertPushed(BuildCompanyBackup::class, fn (BuildCompanyBackup $job) => $job->companyId === $this->dos->id && $job->password === 'segura123');
+        Queue::assertPushed(BuildCompanyBackup::class, fn (BuildCompanyBackup $job) => $job->companyId === $this->uno->id && $job->password === $this->backupPassword);
+        Queue::assertPushed(BuildCompanyBackup::class, fn (BuildCompanyBackup $job) => $job->companyId === $this->dos->id && $job->password === $this->backupPassword);
         Queue::assertPushed(BuildCompanyBackup::class, 2);
         $this->enUno($admin)->get('/configuracion/respaldos')->assertOk()->assertInertia(
             fn ($page) => $page->has('backups', 2)
@@ -209,11 +210,11 @@ class RespaldoMultiempresaTest extends TestCase
         $exporter = \Mockery::mock(CompanyBackupExporter::class);
         $exporter->shouldReceive('exportForCompany')->once()->withArgs(
             fn (Backup $queuedBackup, string $password, int $companyId) => $queuedBackup->is($backup)
-                && $password === 'segura123'
+                && $password === $this->backupPassword
                 && $companyId === $this->dos->id
         );
 
-        (new BuildCompanyBackup($backup->id, 'segura123', $this->dos->id))->handle($exporter);
+        (new BuildCompanyBackup($backup->id, $this->backupPassword, $this->dos->id))->handle($exporter);
 
         $this->assertSame('procesando', $backup->fresh()->status);
     }
@@ -227,8 +228,8 @@ class RespaldoMultiempresaTest extends TestCase
 
         $this->enUno($admin)->post('/configuracion/respaldos', [
             'company_ids' => [$this->uno->id, $this->dos->id],
-            'password' => 'segura123',
-            'password_confirmation' => 'segura123',
+            'password' => $this->backupPassword,
+            'password_confirmation' => $this->backupPassword,
         ])->assertSessionHasErrors('company_ids');
 
         $this->assertSame(0, Backup::query()->count());
@@ -247,14 +248,14 @@ class RespaldoMultiempresaTest extends TestCase
         $exporter = \Mockery::mock(CompanyBackupExporter::class);
         $exporter->shouldReceive('exportForCompany')->once()->withArgs(
             fn (Backup $backup, string $password, int $companyId) => $backup->label === 'Automático antes de restaurar de Empresa Uno'
-                && $password === self::CLAVE
+                && $password === $this->backupPassword
                 && $companyId === $this->uno->id
         );
         $importer = \Mockery::mock(CompanyBackupImporter::class);
         $importer->shouldReceive('inspectForCompany')->once()->andReturn([]);
         $importer->shouldReceive('importForCompany')->once();
 
-        $job = new RestoreCompanyBackup($restore->id, self::CLAVE, $this->uno->id, $admin->id, 'password');
+        $job = new RestoreCompanyBackup($restore->id, $this->backupPassword, $this->uno->id, $admin->id, bin2hex(random_bytes(16)));
         $job->handle($exporter, $importer);
 
         $safety = Backup::query()->where('kind', 'respaldo')->firstOrFail();
@@ -273,7 +274,7 @@ class RespaldoMultiempresaTest extends TestCase
         $backup = Backup::query()->create([
             'kind' => 'respaldo', 'label' => 'Manual', 'company_id' => $this->uno->id, 'user_id' => $admin->id, 'user_name' => $admin->name,
         ]);
-        app(CompanyBackupExporter::class)->exportForCompany($backup, self::CLAVE, $this->uno->id);
+        app(CompanyBackupExporter::class)->exportForCompany($backup, $this->backupPassword, $this->uno->id);
         $this->assertSame('listo', $backup->fresh()->status);
 
         $restore = Backup::query()->create([
@@ -283,9 +284,9 @@ class RespaldoMultiempresaTest extends TestCase
         app(CompanyBackupImporter::class)->importForCompany(
             $restore,
             Storage::disk('local')->path($backup->path),
-            self::CLAVE,
+            $this->backupPassword,
             $admin,
-            'nueva-clave',
+            bin2hex(random_bytes(16)),
             $this->uno->id,
         );
 
@@ -322,15 +323,15 @@ class RespaldoMultiempresaTest extends TestCase
         );
         $this->enUno($admin)->post('/configuracion/respaldos', [
             'company_ids' => [$this->dos->id],
-            'password' => 'segura123',
-            'password_confirmation' => 'segura123',
+            'password' => $this->backupPassword,
+            'password_confirmation' => $this->backupPassword,
         ])->assertSessionHasErrors('company_ids');
         $this->assertSame(0, Backup::query()->count());
         $this->assertFalse(Teams::isAdminEverywhere($admin));
         $this->enUno($admin)->post('/configuracion/respaldos', [
             'company_ids' => [$this->uno->id],
-            'password' => 'segura123',
-            'password_confirmation' => 'segura123',
+            'password' => $this->backupPassword,
+            'password_confirmation' => $this->backupPassword,
         ])->assertRedirect();
         $this->assertSame($this->uno->id, (int) Backup::query()->value('company_id'));
 
@@ -397,13 +398,14 @@ class RespaldoMultiempresaTest extends TestCase
 
     public function test_restaurar_deja_al_restaurador_admin_en_todas(): void
     {
+        $otherPassword = bin2hex(random_bytes(16));
         $otro = $this->usuario([$this->uno->id => true, $this->dos->id => true], [
-            'email' => 'otro@test.co', 'name' => 'Otra Persona', 'identification' => '111', 'password' => Hash::make('clave-de-otro'),
+            'email' => 'otro@test.co', 'name' => 'Otra Persona', 'identification' => '111', 'password' => Hash::make($otherPassword),
         ]);
         $this->rolEn($otro, $this->uno->id, 'Administrador');
         $this->rolEn($otro, $this->dos->id, 'Administrador');
         // En el respaldo, quien restaurará solo es vendedor de la empresa Uno.
-        $jefe = $this->usuario([$this->uno->id => true], ['email' => 'jefe@test.co', 'password' => Hash::make('clave-vieja')]);
+        $jefe = $this->usuario([$this->uno->id => true], ['email' => 'jefe@test.co', 'password' => Hash::make(bin2hex(random_bytes(16)))]);
         $this->rolEn($jefe, $this->uno->id, 'Vendedor');
         $otroEnRespaldo = (array) DB::table('users')->where('id', $otro->id)->first();
 
@@ -413,13 +415,14 @@ class RespaldoMultiempresaTest extends TestCase
         // Después del respaldo el jefe pasó a administrar todo y cambió su contraseña.
         $this->rolEn($jefe, $this->dos->id, 'Administrador');
         CompanyUser::create(['company_id' => $this->dos->id, 'user_id' => $jefe->id, 'active' => true]);
-        $jefe->forceFill(['password' => Hash::make('clave-nueva')])->save();
+        $newPassword = bin2hex(random_bytes(16));
+        $jefe->forceFill(['password' => Hash::make($newPassword)])->save();
 
         $restore = Backup::query()->create(['kind' => 'restaurar', 'label' => 'x']);
-        app(BackupImporter::class)->import($restore, $zipPath, self::CLAVE, $jefe->fresh(), 'clave-nueva');
+        app(BackupImporter::class)->import($restore, $zipPath, $this->backupPassword, $jefe->fresh(), $newPassword);
 
         $jefe = User::query()->where('email', 'jefe@test.co')->firstOrFail();
-        $this->assertTrue(Hash::check('clave-nueva', $jefe->password));
+        $this->assertTrue(Hash::check($newPassword, $jefe->password));
         foreach ([$this->uno->id, $this->dos->id] as $id) {
             $this->assertTrue($jefe->belongsToCompany($id), "membresía activa en $id");
             $roles = DB::table('model_has_roles')->join('roles', 'roles.id', '=', 'model_has_roles.role_id')
@@ -435,7 +438,7 @@ class RespaldoMultiempresaTest extends TestCase
         foreach (['name', 'email', 'identification', 'password', 'active', 'company_id'] as $col) {
             $this->assertSame($otroEnRespaldo[$col], $otroDespues[$col], $col);
         }
-        $this->assertTrue(Hash::check('clave-de-otro', $otroDespues['password']));
+        $this->assertTrue(Hash::check($otherPassword, $otroDespues['password']));
         $this->assertSame([$this->uno->id, $this->dos->id], User::find($otro->id)->activeCompanyIds());
         $this->assertSame('listo', $restore->fresh()->status);
     }
@@ -446,12 +449,13 @@ class RespaldoMultiempresaTest extends TestCase
         $this->rolEn($otro, $this->uno->id, 'Administrador');
         $backup = $this->respaldar();
 
-        $nuevo = $this->usuario([$this->uno->id => true], ['email' => 'nuevo@test.co', 'password' => Hash::make('clave-nueva')]);
+        $newPassword = bin2hex(random_bytes(16));
+        $nuevo = $this->usuario([$this->uno->id => true], ['email' => 'nuevo@test.co', 'password' => Hash::make($newPassword)]);
         $restore = Backup::query()->create(['kind' => 'restaurar', 'label' => 'x']);
-        app(BackupImporter::class)->import($restore, Storage::disk('local')->path($backup->path), self::CLAVE, $nuevo, 'clave-nueva');
+        app(BackupImporter::class)->import($restore, Storage::disk('local')->path($backup->path), $this->backupPassword, $nuevo, $newPassword);
 
         $nuevo = User::query()->where('email', 'nuevo@test.co')->firstOrFail();
-        $this->assertTrue(Hash::check('clave-nueva', $nuevo->password));
+        $this->assertTrue(Hash::check($newPassword, $nuevo->password));
         $this->assertSame([$this->uno->id, $this->dos->id], $nuevo->activeCompanyIds());
         $this->assertTrue(Teams::isAdminEverywhere($nuevo));
     }
@@ -467,7 +471,7 @@ class RespaldoMultiempresaTest extends TestCase
     {
         $morph = (new User)->getMorphClass();
         foreach ($usuarios as $correo => $u) {
-            $user = User::factory()->create(['email' => $correo, 'company_id' => $u[0], 'active' => $u[2] ?? true, 'password' => Hash::make('clave-'.$correo)]);
+            $user = User::factory()->create(['email' => $correo, 'company_id' => $u[0], 'active' => $u[2] ?? true, 'password' => Hash::make(bin2hex(random_bytes(16)))]);
             $roleId = Role::query()->whereNull('team_id')->where('name', $u[1])->value('id');
             DB::table('model_has_roles')->insert(['role_id' => $roleId, 'model_type' => $morph, 'model_id' => $user->id, 'team_id' => 0]);
             if (isset($directos[$correo])) {
@@ -484,7 +488,7 @@ class RespaldoMultiempresaTest extends TestCase
             $rows = array_values(array_filter($this->filas($zip, $table), $filtro));
             $rows = array_map(fn ($r) => array_diff_key($r, ['team_id' => 1, Teams::TEMPLATE => 1]), $rows);
             $zip->addFromString("data/$table.jsonl", implode('', array_map(fn ($r) => json_encode($r)."\n", $rows)));
-            $zip->setEncryptionName("data/$table.jsonl", ZipArchive::EM_AES_256, self::CLAVE);
+            $zip->setEncryptionName("data/$table.jsonl", ZipArchive::EM_AES_256, $this->backupPassword);
             $manifest['tables'][$table] = ['rows' => count($rows), 'columns' => $sinEquipo($manifest['tables'][$table]['columns'])];
         };
         $reescribir('roles', fn ($r) => $r['team_id'] === null);
@@ -496,7 +500,7 @@ class RespaldoMultiempresaTest extends TestCase
         $manifest['format'] = 1;
         $manifest['company'] = ['name' => 'Empresa Uno', 'nit' => '900000001'];
         $zip->addFromString('manifest.json', json_encode($manifest));
-        $zip->setEncryptionName('manifest.json', ZipArchive::EM_AES_256, self::CLAVE);
+        $zip->setEncryptionName('manifest.json', ZipArchive::EM_AES_256, $this->backupPassword);
         $zip->close();
 
         return Storage::disk('local')->path($backup->path);
@@ -534,10 +538,11 @@ class RespaldoMultiempresaTest extends TestCase
         }
         $intruso = $this->usuario([$this->uno->id => true, $this->dos->id => true], ['email' => 'intruso@test.co']);
         $jefe = User::query()->where('email', 'jefe@test.co')->firstOrFail();
-        $jefe->forceFill(['password' => Hash::make('clave-nueva')])->save();
+        $newPassword = bin2hex(random_bytes(16));
+        $jefe->forceFill(['password' => Hash::make($newPassword)])->save();
 
         $restore = Backup::query()->create(['kind' => 'restaurar', 'label' => 'x']);
-        app(BackupImporter::class)->import($restore, $path, self::CLAVE, $jefe->fresh(), 'clave-nueva');
+        app(BackupImporter::class)->import($restore, $path, $this->backupPassword, $jefe->fresh(), $newPassword);
         $this->assertSame('listo', $restore->fresh()->status);
 
         $id = fn (string $correo) => (int) User::query()->where('email', $correo)->value('id');
@@ -569,7 +574,7 @@ class RespaldoMultiempresaTest extends TestCase
 
         // Quien restaura: su contraseña de ahora, administrador en las dos y conserva su rol de antes.
         $jefe = User::query()->where('email', 'jefe@test.co')->firstOrFail();
-        $this->assertTrue(Hash::check('clave-nueva', $jefe->password));
+        $this->assertTrue(Hash::check($newPassword, $jefe->password));
         $this->assertTrue(Teams::isAdminEverywhere($jefe));
         $this->assertSame(['Administrador', 'Vendedor'], array_column($this->rolesDe($jefe->id, $uno), 0));
     }
@@ -584,7 +589,7 @@ class RespaldoMultiempresaTest extends TestCase
         ]);
         $jefe = User::query()->where('email', 'jefe@test.co')->firstOrFail();
 
-        app(BackupImporter::class)->import(Backup::query()->create(['kind' => 'restaurar', 'label' => 'x']), $path, self::CLAVE, $jefe, 'x');
+        app(BackupImporter::class)->import(Backup::query()->create(['kind' => 'restaurar', 'label' => 'x']), $path, $this->backupPassword, $jefe, bin2hex(random_bytes(16)));
 
         $copias = Role::query()->where('name', 'Vendedor')->whereNotNull('team_id')->pluck('team_id', 'id');
         $this->assertEqualsCanonicalizing([$this->uno->id, $this->dos->id], $copias->values()->map(fn ($t) => (int) $t)->all());

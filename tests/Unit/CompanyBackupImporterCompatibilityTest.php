@@ -20,12 +20,20 @@ use ZipArchive;
 
 class CompanyBackupImporterCompatibilityTest extends TestCase
 {
+    private string $backupPassword;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->backupPassword = bin2hex(random_bytes(16));
+    }
+
     public function test_it_scopes_single_company_backups_to_the_matching_nit(): void
     {
         $zipPath = $this->backupZip([['id' => 17, 'nit' => '900123456']]);
 
         try {
-            $manifest = app(CompanyBackupImporter::class)->inspectForCompany($zipPath, 'backup-pass', new Company(['nit' => '900123456']));
+            $manifest = app(CompanyBackupImporter::class)->inspectForCompany($zipPath, $this->backupPassword, new Company(['nit' => '900123456']));
 
             $this->assertSame('company', $manifest['_restore_scope']);
             $this->assertSame(17, $manifest['_source_company_id']);
@@ -42,7 +50,7 @@ class CompanyBackupImporterCompatibilityTest extends TestCase
         ]);
 
         try {
-            $manifest = app(CompanyBackupImporter::class)->inspectForCompany($zipPath, 'backup-pass', new Company(['nit' => '800-123-456']));
+            $manifest = app(CompanyBackupImporter::class)->inspectForCompany($zipPath, $this->backupPassword, new Company(['nit' => '800-123-456']));
 
             $this->assertSame('company', $manifest['_restore_scope']);
             $this->assertSame(25, $manifest['_source_company_id']);
@@ -60,7 +68,7 @@ class CompanyBackupImporterCompatibilityTest extends TestCase
         ], false, [], [], true);
 
         try {
-            $manifest = app(CompanyBackupImporter::class)->inspectForCompany($zipPath, 'backup-pass', new Company(['nit' => '900123456']));
+            $manifest = app(CompanyBackupImporter::class)->inspectForCompany($zipPath, $this->backupPassword, new Company(['nit' => '900123456']));
 
             $this->assertSame('company', $manifest['_restore_scope']);
             $this->assertSame(17, $manifest['_source_company_id']);
@@ -76,7 +84,7 @@ class CompanyBackupImporterCompatibilityTest extends TestCase
         try {
             $this->expectException(\RuntimeException::class);
             $this->expectExceptionMessage('No se encontró en el respaldo una empresa con el mismo NIT.');
-            app(CompanyBackupImporter::class)->inspectForCompany($zipPath, 'backup-pass', new Company(['nit' => '800123456']));
+            app(CompanyBackupImporter::class)->inspectForCompany($zipPath, $this->backupPassword, new Company(['nit' => '800123456']));
         } finally {
             unlink($zipPath);
         }
@@ -92,7 +100,7 @@ class CompanyBackupImporterCompatibilityTest extends TestCase
         );
 
         try {
-            $manifest = app(CompanyBackupImporter::class)->inspectForCompany($zipPath, 'backup-pass', new Company(['nit' => '900123456']));
+            $manifest = app(CompanyBackupImporter::class)->inspectForCompany($zipPath, $this->backupPassword, new Company(['nit' => '900123456']));
 
             $this->assertSame('company', $manifest['_restore_scope']);
         } finally {
@@ -105,7 +113,7 @@ class CompanyBackupImporterCompatibilityTest extends TestCase
         $zipPath = $this->backupZip([['id' => 17, 'nit' => '900123456']], true);
 
         try {
-            $manifest = (new BackupImporter)->inspect($zipPath, 'backup-pass');
+            $manifest = (new BackupImporter)->inspect($zipPath, $this->backupPassword);
 
             $this->assertSame(1, $manifest['format']);
             $this->assertSame('company', $manifest['scope']);
@@ -142,7 +150,7 @@ class CompanyBackupImporterCompatibilityTest extends TestCase
         try {
             $zip = new ZipArchive;
             $this->assertTrue($zip->open($zipPath) === true);
-            $zip->setPassword('backup-pass');
+            $zip->setPassword($this->backupPassword);
             $method = new \ReflectionMethod(CompanyBackupImporter::class, 'sharedIdMap');
             $map = $method->invoke(app(CompanyBackupImporter::class), [
                 'shared' => [],
@@ -176,7 +184,7 @@ class CompanyBackupImporterCompatibilityTest extends TestCase
         try {
             $zip = new ZipArchive;
             $this->assertTrue($zip->open($zipPath) === true);
-            $zip->setPassword('backup-pass');
+            $zip->setPassword($this->backupPassword);
             $method = new \ReflectionMethod(CompanyBackupImporter::class, 'sharedIdMap');
             $map = $method->invoke(app(CompanyBackupImporter::class), [
                 'shared' => ['roles' => ['5' => ['name' => 'Administrador', 'guard_name' => 'web']]],
@@ -204,7 +212,7 @@ class CompanyBackupImporterCompatibilityTest extends TestCase
         try {
             $zip = new ZipArchive;
             $this->assertTrue($zip->open($zipPath) === true);
-            $zip->setPassword('backup-pass');
+            $zip->setPassword($this->backupPassword);
             $method = new \ReflectionMethod(CompanyBackupImporter::class, 'buildIdMap');
             $map = $method->invoke(app(CompanyBackupImporter::class), $zip, [
                 'tenant_test_rows' => ['rows' => 2],
@@ -251,7 +259,7 @@ class CompanyBackupImporterCompatibilityTest extends TestCase
         try {
             $zip = new ZipArchive;
             $this->assertTrue($zip->open($zipPath) === true);
-            $zip->setPassword('backup-pass');
+            $zip->setPassword($this->backupPassword);
             $scope = new CompanyBackupScope(['companies', 'audit_logs', 'audit_log_details']);
             $tenantTables = $scope->tenantTables();
             $tableData = array_intersect_key([
@@ -305,7 +313,7 @@ class CompanyBackupImporterCompatibilityTest extends TestCase
             $zip->addFromString($entry, $contents);
         }
         foreach (['manifest.json', 'data/companies.jsonl', ...array_keys($extraEntries)] as $entry) {
-            $this->assertTrue($zip->setEncryptionName($entry, ZipArchive::EM_AES_256, 'backup-pass'));
+            $this->assertTrue($zip->setEncryptionName($entry, ZipArchive::EM_AES_256, $this->backupPassword));
         }
         $this->assertTrue($zip->close());
 

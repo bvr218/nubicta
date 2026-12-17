@@ -27,9 +27,21 @@ class UsuariosEmpresaTest extends TestCase
 
     private Company $dos;
 
+    private string $originalPassword;
+
+    private string $newPassword;
+
+    private string $differentPassword;
+
+    private string $apiToken;
+
     protected function setUp(): void
     {
         parent::setUp();
+        $this->originalPassword = bin2hex(random_bytes(16));
+        $this->newPassword = bin2hex(random_bytes(16));
+        $this->differentPassword = bin2hex(random_bytes(16));
+        $this->apiToken = bin2hex(random_bytes(32));
         CurrentCompany::set(null);
         DB::table('departments')->insertOrIgnore(['code' => '73', 'name' => 'Tolima']);
         DB::table('municipalities')->insertOrIgnore(['code' => '73001', 'department_code' => '73', 'name' => 'Ibagué']);
@@ -88,11 +100,11 @@ class UsuariosEmpresaTest extends TestCase
     public function test_agregar_correo_existente_crea_membresia_sin_tocar_contrasena(): void
     {
         $admin = $this->adminDeUno();
-        $persona = $this->usuario([$this->dos->id => true], ['name' => 'Gerente', 'email' => 'gerente@test.co', 'password' => 'ClaveOriginal1']);
+        $persona = $this->usuario([$this->dos->id => true], ['name' => 'Gerente', 'email' => 'gerente@test.co', 'password' => $this->originalPassword]);
         $hash = $persona->password;
 
         $this->enUno($admin)->post('/configuracion/usuarios', [
-            'email' => 'GERENTE@test.co', 'name' => 'Otro Nombre', 'password' => 'ClaveNueva123', 'roles' => ['Vendedor'],
+            'email' => 'GERENTE@test.co', 'name' => 'Otro Nombre', 'password' => $this->newPassword, 'roles' => ['Vendedor'],
             'is_seller' => true, 'siigo_id' => 'S-77', 'confirm_existing' => true,
         ])->assertRedirect('/configuracion/usuarios')->assertSessionHas('success');
 
@@ -220,13 +232,13 @@ class UsuariosEmpresaTest extends TestCase
         $admin = $this->adminDeUno();
 
         $this->enUno($admin)->post('/configuracion/usuarios', [
-            'email' => 'nueva@test.co', 'name' => 'Nueva Persona', 'identification' => '123', 'password' => 'ClaveNueva123',
+            'email' => 'nueva@test.co', 'name' => 'Nueva Persona', 'identification' => '123', 'password' => $this->newPassword,
             'roles' => ['Vendedor'], 'is_seller' => true,
         ])->assertRedirect('/configuracion/usuarios');
 
         $nueva = User::where('email', 'nueva@test.co')->firstOrFail();
         $this->assertSame('Nueva Persona', $nueva->name);
-        $this->assertTrue(Hash::check('ClaveNueva123', $nueva->password));
+        $this->assertTrue(Hash::check($this->newPassword, $nueva->password));
         $this->assertSame([$this->uno->id], $nueva->activeCompanyIds());
         $this->assertTrue((bool) $nueva->membershipIn($this->uno->id)->is_seller);
         $this->assertSame(['Vendedor'], $this->rolesEn($nueva, $this->uno->id));
@@ -289,7 +301,7 @@ class UsuariosEmpresaTest extends TestCase
     {
         $admin = $this->adminDeUno();
         $absorbida = $this->usuario([$this->dos->id => false],
-            ['name' => 'Vieja', 'email' => 'fusionado+77@test.co', 'password' => 'ClaveVieja123', 'active' => false]);
+            ['name' => 'Vieja', 'email' => 'fusionado+77@test.co', 'password' => $this->originalPassword, 'active' => false]);
         $usuarios = User::count();
 
         $this->enUno($admin)->getJson('/configuracion/usuarios/buscar?email=FUSIONADO%2B77@test.co')
@@ -297,7 +309,7 @@ class UsuariosEmpresaTest extends TestCase
 
         foreach (['fusionado+77@test.co', 'fusionado+999@test.co'] as $correo) {
             $this->enUno($admin)->post('/configuracion/usuarios', [
-                'email' => $correo, 'name' => 'Nueva', 'password' => 'ClaveNueva123', 'roles' => ['Vendedor'], 'confirm_existing' => true,
+                'email' => $correo, 'name' => 'Nueva', 'password' => $this->newPassword, 'roles' => ['Vendedor'], 'confirm_existing' => true,
             ])->assertSessionHasErrors(['email' => UserController::ABSORBED_EMAIL]);
         }
 
@@ -353,14 +365,14 @@ class UsuariosEmpresaTest extends TestCase
     {
         $admin = $this->adminDeUno();
         $gerente = $this->usuario([$this->uno->id => true, $this->dos->id => true],
-            ['name' => 'Gerente', 'email' => 'gerente@test.co', 'identification' => '111', 'password' => 'ClaveOriginal1']);
+            ['name' => 'Gerente', 'email' => 'gerente@test.co', 'identification' => '111', 'password' => $this->originalPassword]);
         $this->rolEn($gerente, $this->uno->id, 'Vendedor');
         $this->rolEn($gerente, $this->dos->id, 'Administrador');
         $hash = $gerente->password;
 
         $this->assertFalse(IdentityGuard::canEditIdentity($admin, $gerente));
 
-        foreach ([['email' => 'mio@test.co'], ['password' => 'ClaveTomada123'], ['name' => 'Otro'], ['identification' => '999']] as $cambio) {
+        foreach ([['email' => 'mio@test.co'], ['password' => $this->differentPassword], ['name' => 'Otro'], ['identification' => '999']] as $cambio) {
             $this->enUno($admin)->put("/configuracion/usuarios/{$gerente->id}", [
                 'name' => 'Gerente', 'email' => 'gerente@test.co', 'identification' => '111', 'roles' => ['Administrador'], 'is_seller' => true, ...$cambio,
             ])->assertSessionHasErrors([array_key_first($cambio) => IdentityGuard::MESSAGE]);
@@ -416,7 +428,7 @@ class UsuariosEmpresaTest extends TestCase
         $this->assertTrue(IdentityGuard::canEditIdentity($admin, $persona));
 
         $this->enUno($admin)->put("/configuracion/usuarios/{$persona->id}", [
-            'name' => 'Auxiliar Contable', 'email' => 'auxiliar@test.co', 'identification' => '555', 'password' => 'ClaveNueva123',
+            'name' => 'Auxiliar Contable', 'email' => 'auxiliar@test.co', 'identification' => '555', 'password' => $this->newPassword,
             'roles' => ['Vendedor'], 'active' => true,
         ])->assertRedirect('/configuracion/usuarios')->assertSessionHasNoErrors();
 
@@ -424,7 +436,7 @@ class UsuariosEmpresaTest extends TestCase
         $this->assertSame('Auxiliar Contable', $persona->name);
         $this->assertSame('auxiliar@test.co', $persona->email);
         $this->assertSame('555', $persona->identification);
-        $this->assertTrue(Hash::check('ClaveNueva123', $persona->password));
+        $this->assertTrue(Hash::check($this->newPassword, $persona->password));
     }
 
     public function test_permiso_de_usuarios_en_todas_sus_empresas_tambien_cuenta(): void
@@ -464,13 +476,13 @@ class UsuariosEmpresaTest extends TestCase
         // Dos la desactivó; si Uno le cambiara la clave, al reactivarla en Dos ese admin conocería su clave de Dos.
         $admin = $this->adminDeUno();
         $persona = $this->usuario([$this->uno->id => true, $this->dos->id => false],
-            ['name' => 'Persona', 'email' => 'persona@test.co', 'password' => 'ClaveOriginal1']);
+            ['name' => 'Persona', 'email' => 'persona@test.co', 'password' => $this->originalPassword]);
         $this->rolEn($persona, $this->uno->id, 'Vendedor');
         $hash = $persona->password;
 
         $this->assertFalse(IdentityGuard::canEditIdentity($admin, $persona));
 
-        foreach ([['password' => 'ClaveTomada123'], ['email' => 'tomado@test.co']] as $cambio) {
+        foreach ([['password' => $this->differentPassword], ['email' => 'tomado@test.co']] as $cambio) {
             $this->enUno($admin)->put("/configuracion/usuarios/{$persona->id}", [
                 'name' => 'Persona', 'email' => 'persona@test.co', 'roles' => ['Vendedor'], 'active' => true, ...$cambio,
             ])->assertSessionHasErrors([array_key_first($cambio) => IdentityGuard::MESSAGE]);
@@ -485,7 +497,7 @@ class UsuariosEmpresaTest extends TestCase
     {
         $admin = $this->adminDeUno();
         // Inactiva aquí, activa en Dos (donde este admin no manda).
-        $persona = $this->usuario([$this->uno->id => false, $this->dos->id => true], ['name' => 'Ex', 'email' => 'ex@test.co', 'password' => 'ClaveOriginal1']);
+        $persona = $this->usuario([$this->uno->id => false, $this->dos->id => true], ['name' => 'Ex', 'email' => 'ex@test.co', 'password' => $this->originalPassword]);
         $hash = $persona->password;
 
         // Sin reactivar no se cambia nada, ni siquiera lo de esta empresa.
@@ -497,7 +509,7 @@ class UsuariosEmpresaTest extends TestCase
 
         // Reactivar con datos de identidad distintos: se rechaza todo.
         $this->enUno($admin)->put("/configuracion/usuarios/{$persona->id}", [
-            'name' => 'Ex', 'email' => 'mio@test.co', 'password' => 'ClaveTomada123', 'roles' => ['Vendedor'], 'active' => true,
+            'name' => 'Ex', 'email' => 'mio@test.co', 'password' => $this->differentPassword, 'roles' => ['Vendedor'], 'active' => true,
         ])->assertSessionHasErrors(['email' => UserController::REACTIVATE_FIRST, 'password' => UserController::REACTIVATE_FIRST]);
         $this->assertFalse((bool) $persona->membershipIn($this->uno->id)->active);
         $this->assertSame($hash, $persona->fresh()->password);
@@ -546,9 +558,9 @@ class UsuariosEmpresaTest extends TestCase
     public function test_api_rechaza_llave_de_usuario_sin_membresia_activa(): void
     {
         $dueno = $this->usuario([$this->uno->id => false, $this->dos->id => true]);
-        $this->llaveApi($this->uno->id, $dueno->id, 'llave-uno');
+        $this->llaveApi($this->uno->id, $dueno->id, $this->apiToken);
 
-        $this->withHeader('Authorization', 'Bearer llave-uno')->getJson('/api/v1/usuarios')
+        $this->withHeader('Authorization', 'Bearer '.$this->apiToken)->getJson('/api/v1/usuarios')
             ->assertForbidden()->assertExactJson(['message' => 'El usuario de esta llave ya no tiene acceso a la empresa.']);
     }
 
@@ -556,11 +568,11 @@ class UsuariosEmpresaTest extends TestCase
     {
         $dueno = $this->usuario([$this->uno->id => true]);
         $this->rolEn($dueno, $this->uno->id, 'Administrador');
-        $this->llaveApi($this->uno->id, $dueno->id, 'llave-uno');
+        $this->llaveApi($this->uno->id, $dueno->id, $this->apiToken);
         // Un equipo de otra empresa quedó fijado (p. ej. por un proceso anterior en el mismo worker).
         app(PermissionRegistrar::class)->setPermissionsTeamId($this->dos->id);
 
-        $this->withHeader('Authorization', 'Bearer llave-uno')->getJson('/api/v1/usuarios')->assertOk();
+        $this->withHeader('Authorization', 'Bearer '.$this->apiToken)->getJson('/api/v1/usuarios')->assertOk();
 
         $this->assertSame($this->uno->id, (int) app(CompanyTeamResolver::class)->explicitTeamId());
     }

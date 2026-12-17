@@ -20,16 +20,25 @@ class MiPerfilTest extends TestCase
 
     private Company $uno;
 
+    private string $currentPassword;
+
+    private string $newPassword;
+
+    private string $incorrectPassword;
+
     protected function setUp(): void
     {
         parent::setUp();
+        $this->currentPassword = bin2hex(random_bytes(16));
+        $this->newPassword = bin2hex(random_bytes(16));
+        $this->incorrectPassword = bin2hex(random_bytes(16));
         CurrentCompany::set(null);
         DB::table('departments')->insertOrIgnore(['code' => '73', 'name' => 'Tolima']);
         DB::table('municipalities')->insertOrIgnore(['code' => '73001', 'department_code' => '73', 'name' => 'Ibagué']);
         $this->uno = Company::create(['nit' => '900000001', 'business_name' => 'Empresa Uno', 'municipality_code' => '73001', 'department_code' => '73']);
         $dos = Company::create(['nit' => '900000002', 'business_name' => 'Empresa Dos', 'municipality_code' => '73001', 'department_code' => '73']);
         $this->user = User::factory()->create(['company_id' => $this->uno->id, 'active' => true, 'name' => 'Gerente',
-            'email' => 'gerente@test.co', 'password' => 'ClaveActual123']);
+            'email' => 'gerente@test.co', 'password' => $this->currentPassword]);
         CompanyUser::firstOrCreate(['company_id' => $dos->id, 'user_id' => $this->user->id], ['active' => true]);
     }
 
@@ -69,11 +78,11 @@ class MiPerfilTest extends TestCase
         // Con la sesión abierta en un equipo ajeno, nadie debe poder quedarse con la cuenta cambiando el correo.
         $this->enSesion()->put('/mi-perfil', $this->datos(['email' => 'intruso@test.co']))
             ->assertSessionHasErrors(['current_password' => 'Escribe tu contraseña actual para cambiar tu correo o tu contraseña.']);
-        $this->enSesion()->put('/mi-perfil', $this->datos(['email' => 'intruso@test.co', 'current_password' => 'NoEsLaClave1']))
+        $this->enSesion()->put('/mi-perfil', $this->datos(['email' => 'intruso@test.co', 'current_password' => $this->incorrectPassword]))
             ->assertSessionHasErrors(['current_password' => 'La contraseña actual no es correcta.']);
         $this->assertSame('gerente@test.co', $this->user->fresh()->email);
 
-        $this->enSesion()->put('/mi-perfil', $this->datos(['email' => 'jose@test.co', 'current_password' => 'ClaveActual123']))
+        $this->enSesion()->put('/mi-perfil', $this->datos(['email' => 'jose@test.co', 'current_password' => $this->currentPassword]))
             ->assertRedirect('/mi-perfil')->assertSessionHasNoErrors();
         $this->assertSame('jose@test.co', $this->user->fresh()->email);
     }
@@ -81,10 +90,10 @@ class MiPerfilTest extends TestCase
     public function test_mi_perfil_cambia_contrasena_con_la_actual(): void
     {
         $this->enSesion()->put('/mi-perfil', $this->datos([
-            'current_password' => 'ClaveActual123', 'password' => 'ClaveNueva456', 'password_confirmation' => 'ClaveNueva456',
+            'current_password' => $this->currentPassword, 'password' => $this->newPassword, 'password_confirmation' => $this->newPassword,
         ]))->assertRedirect('/mi-perfil')->assertSessionHasNoErrors();
 
-        $this->assertTrue(Hash::check('ClaveNueva456', $this->user->fresh()->password));
+        $this->assertTrue(Hash::check($this->newPassword, $this->user->fresh()->password));
     }
 
     public function test_mi_perfil_rechaza_contrasena_actual_incorrecta(): void
@@ -92,11 +101,11 @@ class MiPerfilTest extends TestCase
         $hash = $this->user->password;
 
         $this->enSesion()->put('/mi-perfil', $this->datos([
-            'name' => 'Otro', 'current_password' => 'NoEsLaClave1', 'password' => 'ClaveNueva456', 'password_confirmation' => 'ClaveNueva456',
+            'name' => 'Otro', 'current_password' => $this->incorrectPassword, 'password' => $this->newPassword, 'password_confirmation' => $this->newPassword,
         ]))->assertSessionHasErrors(['current_password' => 'La contraseña actual no es correcta.']);
 
         $this->enSesion()->put('/mi-perfil', $this->datos([
-            'password' => 'ClaveNueva456', 'password_confirmation' => 'ClaveNueva456',
+            'password' => $this->newPassword, 'password_confirmation' => $this->newPassword,
         ]))->assertSessionHasErrors('current_password');
 
         $this->user->refresh();
