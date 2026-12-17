@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Settings;
 
 use App\Http\Controllers\Controller;
+use App\Support\CurrentCompany;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -28,7 +29,7 @@ class PayrollSettingsController extends Controller
     public function edit(Request $request): Response
     {
         return Inertia::render('Settings/Payroll', [
-            'settings' => [...self::DEFAULTS, ...($request->user()->company->payroll_settings ?? [])],
+            'settings' => [...self::DEFAULTS, ...(CurrentCompany::get()->payroll_settings ?? [])],
             'operators' => self::PILA_OPERATORS,
             'hours' => self::HOURS,
             'tab' => $request->input('tab', 'liquidacion'),
@@ -54,7 +55,8 @@ class PayrollSettingsController extends Controller
             'certificate_signer_position' => ['nullable', 'string', 'max:120'],
             'certificate_text' => ['nullable', 'string', 'max:4000'],
         ]);
-        $request->user()->company->update(['payroll_settings' => [...($request->user()->company->payroll_settings ?? []), ...$data]]);
+        $company = CurrentCompany::get();
+        $company->update(['payroll_settings' => [...($company->payroll_settings ?? []), ...$data]]);
 
         return back()->with('success', 'La configuración de nómina se guardó correctamente.');
     }

@@ -3,10 +3,25 @@
 namespace App\Support;
 
 use App\Models\Company;
+use App\Models\CompanyUser;
+use App\Models\User;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Auth;
+use Spatie\Permission\PermissionRegistrar;
 
+/**
+ * Empresa con la que se trabaja.
+ *
+ * Orden: override (colas, comandos, API, `set`/`using`) → en la web, la empresa activa de la sesión
+ * solo si el usuario tiene membresía activa en ella → su última empresa usada con membresía activa → ninguna.
+ * Nunca devuelve una empresa en la que el usuario no tenga membresía activa.
+ */
 final class CurrentCompany
 {
+    public const SESSION_KEY = 'active_company_id';
+
+    private const MEMO = 'current_company.resolved';
+
     private static ?int $override = null;
 
     public static function id(): ?int
@@ -15,7 +30,22 @@ final class CurrentCompany
             return self::$override;
         }
 
-        return Auth::user()?->company_id;
+        $user = Auth::user();
+        if (! $user instanceof User) {
+            return null;
+        }
+
+        // Se llama en cada consulta filtrada por empresa: se resuelve una vez por petición y estado.
+        $key = $user->getKey().'|'.self::sessionCompanyId().'|'.$user->company_id;
+        $memo = request()->attributes->get(self::MEMO);
+        if (is_array($memo) && $memo['key'] === $key) {
+            return $memo['id'];
+        }
+
+        $id = self::resolveFor($user);
+        request()->attributes->set(self::MEMO, ['key' => $key, 'id' => $id]);
+
+        return $id;
     }
 
     public static function get(): ?Company
@@ -25,9 +55,97 @@ final class CurrentCompany
         return $id ? Company::find($id) : null;
     }
 
+    /** Ejecuta $fn con la empresa activa fijada y restaura la anterior al terminar. */
+    public static function using(int $companyId, callable $fn): mixed
+    {
+        $previous = self::$override;
+        self::$override = $companyId;
+        try {
+            return $fn();
+        } finally {
+            self::$override = $previous;
+        }
+    }
+
     /** Fija la empresa activa en procesos sin sesion (comandos, colas, importadores). */
     public static function set(?int $companyId): void
     {
         self::$override = $companyId;
+    }
+
+    /**
+     * Empresa a la que debe entrar el usuario: la de la sesión, luego `users.company_id` (última usada),
+     * luego la membresía activa usada más recientemente. Cada paso exige membresía activa. Null si no tiene ninguna.
+     */
+    public static function resolveFor(User $user): ?int
+    {
+        $active = $user->memberships()->where('active', true)
+            ->orderByRaw('last_used_at is null')->orderByDesc('last_used_at')->orderBy('company_id')
+            ->pluck('company_id')->map(fn ($id) => (int) $id)->all();
+
+        if ($active === []) {
+            return null;
+        }
+
+        $session = Auth::id() === $user->getKey() ? self::sessionCompanyId() : null;
+        foreach ([$session, $user->company_id] as $candidate) {
+            if ($candidate !== null && in_array((int) $candidate, $active, true)) {
+                return (int) $candidate;
+            }
+        }
+
+        return $active[0];
+    }
+
+    /**
+     * Empresa con la que trabaja $user ahora mismo, siempre con membresía activa (null si no hay):
+     * si es el usuario autenticado, la empresa activa (sesión, o la fijada con `set`/`using` en API y colas);
+     * si no, la que le tocaría al entrar (`resolveFor`), nunca una empresa activa que otro proceso dejó fijada.
+     */
+    public static function forUser(User $user): ?int
+    {
+        $id = Auth::id() === $user->getKey() ? self::id() : self::resolveFor($user);
+
+        return $id !== null && $user->belongsToCompany($id) ? $id : null;
+    }
+
+    /**
+     * Deja $companyId como empresa activa del usuario: sesión, `users.company_id`, `last_used_at` y equipo de permisos.
+     *
+     * @throws AuthorizationException si no tiene membresía activa en esa empresa.
+     */
+    public static function activate(User $user, int $companyId): void
+    {
+        $membership = $user->memberships()->where('company_id', $companyId)->where('active', true)->first();
+        if (! $membership instanceof CompanyUser) {
+            throw new AuthorizationException('No tienes acceso activo a esa empresa.');
+        }
+
+        if (app()->bound('session')) {
+            session()->put(self::SESSION_KEY, $companyId);
+        }
+        if ((int) $user->company_id !== $companyId) {
+            $user->forceFill(['company_id' => $companyId])->saveQuietly();
+        }
+        $membership->forceFill(['last_used_at' => now()])->saveQuietly();
+
+        self::useTeam($user, $companyId);
+    }
+
+    /** Fija el equipo de spatie (= empresa) y olvida los roles ya cargados del usuario, que eran de otro equipo. */
+    public static function useTeam(User $user, int $companyId): void
+    {
+        app(PermissionRegistrar::class)->setPermissionsTeamId($companyId);
+        $user->unsetRelation('roles')->unsetRelation('permissions');
+    }
+
+    private static function sessionCompanyId(): ?int
+    {
+        if (! app()->bound('session')) {
+            return null;
+        }
+        $value = session()->get(self::SESSION_KEY);
+
+        return $value === null ? null : (int) $value;
     }
 }
