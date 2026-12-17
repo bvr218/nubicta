@@ -104,8 +104,8 @@ class UblBuilder
         }
 
         $x .= $this->taxTotals($d['taxes'], 'TaxTotal', $d['currency']);
-        // El esquema de la nota de ajuste no admite WithholdingTaxTotal ni en la cabecera ni en la línea.
-        if ($d['kind'] !== 'NA') {
+        // Solo el esquema de Invoice admite WithholdingTaxTotal: en notas crédito, débito y de ajuste la DIAN rechaza el documento (ZB01).
+        if ($root === 'Invoice') {
             $x .= $this->taxTotals($d['withholdings'], 'WithholdingTaxTotal', $d['currency']);
         }
 
