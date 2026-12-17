@@ -95,7 +95,7 @@ class CrmTaskController extends Controller
 
     private function validated(Request $request): array
     {
-        $users = User::query()->where('company_id', CurrentCompany::id())->pluck('id')->all();
+        $users = User::query()->inCompany(CurrentCompany::id())->pluck('id')->all();
 
         return $request->validate([
             'category' => ['required', 'in:'.implode(',', CrmTask::CATEGORIES)],
@@ -112,7 +112,7 @@ class CrmTaskController extends Controller
 
     private function form(CrmTask $task): Response
     {
-        $users = User::query()->where('company_id', CurrentCompany::id())->orderBy('name')->get(['id', 'name']);
+        $users = User::query()->inCompany(CurrentCompany::id())->orderBy('name')->get(['id', 'name']);
 
         return Inertia::render('SimpleForm', [
             'page' => [

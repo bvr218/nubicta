@@ -201,6 +201,25 @@ class PurchaseInbox
                 'withholding_id' => null,
             ];
         })->all();
+        // Impuestos adicionales de un ítem que el comprador no descuenta (INC de telefonía, etc.): renglón aparte sin
+        // impuesto, para que el total cuadre con la factura; la cuenta la elige quien causa (la misma del gasto).
+        $expanded = [];
+        foreach ($items as $i => $item) {
+            $expanded[] = $item;
+            foreach ($data['lines'][$i]['extra_taxes'] ?? [] as $extra) {
+                $label = in_array($extra['scheme'], [Tax::TYPES['Impoconsumo'], '04'], true) ? 'Impuesto al consumo' : ($extra['name'] ?: 'Impuesto '.$extra['scheme']);
+                $percent = rtrim(rtrim(number_format((float) $extra['percent'], 2, '.', ''), '0'), '.');
+                $expanded[] = [
+                    'type' => 'Cuenta contable', 'item_id' => null, 'label' => '',
+                    'description' => "{$label} {$percent} % no descontable - {$data['lines'][$i]['description']}",
+                    'quantity' => 1, 'price' => round((float) $extra['amount'], 2), 'discount' => 0, 'tax_id' => null, 'withholding_id' => null,
+                ];
+                $taxWarnings[] = 'Ítem '.count($expanded).": {$label} {$percent} % (\$".number_format((float) $extra['amount'], 0, ',', '.')
+                    .') del ítem '.($i + 1).' va como renglón aparte sin IVA: elige la misma cuenta del gasto o costo del ítem '.($i + 1).'.';
+            }
+        }
+        $items = $expanded;
+        $this->checkTotal($data, $items, $taxes, $taxWarnings);
         if ($data['totals']['rounding'] != 0.0) {
             $items[] = [
                 'type' => 'Cuenta contable', 'item_id' => null, 'label' => '', 'description' => 'Ajuste por redondeo',
@@ -233,6 +252,26 @@ class PurchaseInbox
             'credit' => $credit, 'due_date' => $credit ? ($data['due_date'] ?: $data['date']) : null, 'payments' => [],
             'observations' => "{$data['kind']} {$data['number']} - CUFE/CUDE {$data['cufe']}",
         ];
+    }
+
+    /** Avisa si lo que se va a causar no suma lo mismo que la factura (base + impuestos + redondeo; cargos como la propina no se importan). */
+    private function checkTotal(array $data, array $items, $taxes, array &$warnings): void
+    {
+        $total = $data['totals']['total'] ?? null;
+        if ($total === null || (float) $total <= 0) {
+            return;
+        }
+        $sum = 0.0;
+        foreach ($items as $i => $item) {
+            $base = (float) $item['price'] * (float) $item['quantity'] - (float) $item['discount'];
+            $rate = $item['tax_id'] ? (float) ($taxes->firstWhere('id', $item['tax_id'])?->percentage ?? 0) : 0.0;
+            $sum += $base + round($base * $rate / 100, 2);
+        }
+        $sum += (float) ($data['totals']['rounding'] ?? 0);
+        if (abs($sum - (float) $total) > 1.0) {
+            $fmt = fn (float $v) => '$'.number_format($v, 0, ',', '.');
+            $warnings[] = "El total que armó nubicta ({$fmt($sum)}) no coincide con el de la factura ({$fmt((float) $total)}). Revisa impuestos y renglones antes de guardar.";
+        }
     }
 
     public function validateRoundingAccount(mixed $accountId): void

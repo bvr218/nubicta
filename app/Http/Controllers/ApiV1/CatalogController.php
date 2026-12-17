@@ -15,6 +15,7 @@ use App\Models\Seller;
 use App\Models\Tax;
 use App\Models\User;
 use App\Models\Warehouse;
+use App\Support\CurrentCompany;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -72,8 +73,13 @@ class CatalogController extends ApiBaseController
 
     public function users(): JsonResponse
     {
-        return response()->json(['data' => User::query()->where('active', true)->orderBy('name')->get()
-            ->map(fn ($u) => ['id' => $u->id, 'nombre' => $u->name, 'identificacion' => $u->identification, 'correo' => $u->email, 'vendedor' => (bool) $u->is_seller])->values()]);
+        // Miembros activos de la empresa de la llave; «vendedor» es el de su membresía en esta empresa.
+        $companyId = (int) CurrentCompany::id();
+
+        return response()->json(['data' => User::query()->inCompany($companyId)->orderBy('name')
+            ->with(['memberships' => fn ($m) => $m->where('company_id', $companyId)])->get()
+            ->map(fn ($u) => ['id' => $u->id, 'nombre' => $u->name, 'identificacion' => $u->identification, 'correo' => $u->email,
+                'vendedor' => (bool) $u->memberships->first()?->is_seller])->values()]);
     }
 
     public function sellers(): JsonResponse

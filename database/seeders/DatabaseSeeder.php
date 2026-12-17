@@ -4,6 +4,7 @@ namespace Database\Seeders;
 
 use App\Models\Company;
 use App\Models\User;
+use App\Services\Companies\CompanyBootstrapper;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Str;
 
@@ -56,43 +57,11 @@ class DatabaseSeeder extends Seeder
             $this->command->warn("Usuario administrador: $email / $password");
         }
 
-        if (! \App\Models\Account::withoutGlobalScopes()->where('company_id', $company->id)->exists()) {
-            $this->command->info('PUC: '.app(\App\Services\Accounting\PucLoader::class)->load($company->id).' cuentas cargadas');
+        $accounts = app(CompanyBootstrapper::class)->installDefaults($company->id);
+        if ($accounts !== null) {
+            $this->command->info("PUC: $accounts cuentas cargadas");
         }
 
         $this->call(TaxSeeder::class);
-        $this->operation($company->id);
-    }
-
-    /** Bodega y formas de pago mínimas para poder guardar el primer documento. */
-    private function operation(int $companyId): void
-    {
-        $now = now();
-        if (! \Illuminate\Support\Facades\DB::table('warehouses')->where('company_id', $companyId)->exists()) {
-            \Illuminate\Support\Facades\DB::table('warehouses')->insert([
-                'company_id' => $companyId, 'name' => 'Principal', 'is_default' => true, 'active' => true,
-                'created_at' => $now, 'updated_at' => $now,
-            ]);
-        }
-        if (\Illuminate\Support\Facades\DB::table('payment_methods')->where('company_id', $companyId)->exists()) {
-            return;
-        }
-        $accounts = \Illuminate\Support\Facades\DB::table('accounts')->where('company_id', $companyId)->pluck('id', 'code');
-        $rows = [
-            ['Efectivo', 'CarteraProveedor', '10', '11050501', false, ['FV', 'FC', 'RC']],
-            ['Banco', 'CarteraProveedor', '47', '11100501', false, ['FV', 'FC', 'RC']],
-            ['Crédito a clientes', 'Cartera', 'ZZZ', '13050501', true, ['FV']],
-            ['Crédito de proveedores', 'Cartera', 'ZZZ', '22050501', true, ['FC']],
-        ];
-        foreach ($rows as [$name, $type, $means, $code, $due, $docs]) {
-            if (! isset($accounts[$code])) {
-                continue;
-            }
-            \Illuminate\Support\Facades\DB::table('payment_methods')->insert([
-                'company_id' => $companyId, 'name' => $name, 'type' => $type, 'means_code' => $means,
-                'account_id' => $accounts[$code], 'due_date' => $due, 'document_types' => json_encode($docs),
-                'active' => true, 'created_at' => $now, 'updated_at' => $now,
-            ]);
-        }
     }
 }
