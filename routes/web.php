@@ -43,6 +43,11 @@ Route::middleware('guest')->group(function () {
 
 Route::middleware('auth')->group(function () {
     Route::post('/logout', [LoginController::class, 'destroy'])->name('logout');
+    Route::post('/empresa-activa', [\App\Http\Controllers\ActiveCompanyController::class, 'store'])->name('empresa-activa');
+
+    // Mi perfil: cada persona cambia sus propios datos (son los mismos en todas sus empresas).
+    Route::get('/mi-perfil', [\App\Http\Controllers\ProfileController::class, 'edit']);
+    Route::put('/mi-perfil', [\App\Http\Controllers\ProfileController::class, 'update']);
 
     // "Pedir permiso": solicita al administrador que active un permiso. Sin can:, cualquier usuario puede pedir.
     // throttle evita que un usuario inunde de correos a los administradores.
@@ -52,8 +57,20 @@ Route::middleware('auth')->group(function () {
     Route::get('/inicio/indicadores', [\App\Http\Controllers\IndicatorsController::class, 'index']);
     Route::get('/inicio/habilitaciones', [\App\Http\Controllers\IndicatorsController::class, 'enablement']);
 
+    // Crear empresas es una capacidad global exclusiva de superadmins.
+    Route::middleware('can:superadmin')->group(function () {
+        Route::get('/empresas/crear', [\App\Http\Controllers\Settings\NewCompanyController::class, 'create'])->name('empresas.crear');
+        Route::post('/empresas', [\App\Http\Controllers\Settings\NewCompanyController::class, 'store'])->name('empresas.store');
+    });
+
     Route::prefix('configuracion')->group(function () {
         Route::get('/', [SettingsController::class, 'index']);
+
+        Route::middleware('can:superadmin')->group(function () {
+            Route::get('/superadmins', [\App\Http\Controllers\Settings\SuperadminController::class, 'index']);
+            Route::post('/superadmins', [\App\Http\Controllers\Settings\SuperadminController::class, 'store']);
+            Route::delete('/superadmins/{user}', [\App\Http\Controllers\Settings\SuperadminController::class, 'destroy'])->whereNumber('user');
+        });
 
         Route::middleware('can:configuracion.empresa')->group(function () {
             Route::get('/empresa', [CompanyController::class, 'edit']);
@@ -84,15 +101,19 @@ Route::middleware('auth')->group(function () {
         Route::middleware('can:configuracion.usuarios')->group(function () {
             Route::get('/usuarios', [UserController::class, 'index']);
             Route::get('/usuarios/crear', [UserController::class, 'create']);
+            // Límite: buscar correos no debe servir para recorrer las cuentas de otras empresas.
+            Route::get('/usuarios/buscar', [UserController::class, 'lookup'])->middleware('throttle:30,1');
             Route::post('/usuarios', [UserController::class, 'store']);
             Route::get('/usuarios/{user}/editar', [UserController::class, 'edit']);
             Route::put('/usuarios/{user}', [UserController::class, 'update']);
+            Route::delete('/usuarios/{user}', [UserController::class, 'destroy']);
 
             Route::get('/perfiles', [RoleController::class, 'index']);
             Route::get('/perfiles/crear', [RoleController::class, 'create']);
             Route::post('/perfiles', [RoleController::class, 'store']);
-            Route::get('/perfiles/{role}/editar', [RoleController::class, 'edit']);
-            Route::put('/perfiles/{role}', [RoleController::class, 'update']);
+            Route::get('/perfiles/{role}/editar', [RoleController::class, 'edit'])->whereNumber('role');
+            Route::put('/perfiles/{role}', [RoleController::class, 'update'])->whereNumber('role');
+            Route::post('/perfiles/plantillas/{template}/personalizar', [RoleController::class, 'customize'])->whereNumber('template');
         });
 
         Route::get('/auditoria', [AuditController::class, 'index'])->middleware('can:configuracion.auditoria');
@@ -255,13 +276,10 @@ Route::middleware('auth')->group(function () {
             Route::put('/cumplimiento/{id}', [$cc, 'update'])->whereNumber('id');
             Route::delete('/cumplimiento/{id}', [$cc, 'destroy'])->whereNumber('id');
         });
-        $rcc = \App\Http\Controllers\Accounting\ReceivedCertificatesController::class;
-        Route::get('/certificados-por-recibir', [$rcc, 'index']);
-        Route::middleware('can:contabilidad.editar')->group(function () use ($rcc) {
-            Route::post('/certificados-por-recibir/solicitar', [$rcc, 'request']);
-            Route::post('/certificados-por-recibir/{contact}/recibido', [$rcc, 'receive'])->whereNumber('contact');
-            Route::post('/certificados-por-recibir/{contact}/pendiente', [$rcc, 'reopen'])->whereNumber('contact');
-        });
+        $trc = \App\Http\Controllers\Accounting\TaxReserveController::class;
+        Route::get('/reserva-impuestos', [$trc, 'index']);
+        Route::post('/reserva-impuestos/ajustes', [$trc, 'settings'])->middleware('can:configuracion.empresa');
+        Route::post('/reserva-impuestos/separar', [$trc, 'separate'])->middleware('can:bancos.crear');
         $fr = \App\Http\Controllers\Accounting\FinanceReportController::class;
         Route::get('/margen-productos', [$fr, 'margins']);
         Route::get('/flujo-caja', [$fr, 'cashFlow']);

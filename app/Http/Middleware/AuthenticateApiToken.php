@@ -32,10 +32,16 @@ class AuthenticateApiToken
         if (! $request->isMethodSafe() && $settings['scopes'] !== 'Lectura y escritura') {
             return response()->json(['message' => 'La llave solo tiene permiso de lectura.'], 403);
         }
-        CurrentCompany::set($row->company_id);
-        if ($user = User::query()->find($row->user_id)) {
-            Auth::setUser($user);
+        // La llave obra a nombre de su usuario: si ya no tiene acceso activo a la empresa (lo quitaron), no sirve.
+        $user = User::query()->find($row->user_id);
+        $companyId = (int) $row->company_id;
+        if (! $user || (! $user->isSuperadmin() && ! $user->belongsToCompany($companyId))) {
+            return response()->json(['message' => 'El usuario de esta llave ya no tiene acceso a la empresa.'], 403);
         }
+        CurrentCompany::set($companyId);
+        // Roles y permisos de la empresa de la llave, aunque otro proceso haya dejado fijado otro equipo.
+        CurrentCompany::useTeam($user, $companyId);
+        Auth::setUser($user);
         DB::table('api_tokens')->where('id', $row->id)->update(['last_used_at' => now(), 'last_ip' => $request->ip()]);
 
         return $next($request);

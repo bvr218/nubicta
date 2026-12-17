@@ -25,6 +25,10 @@ return new class extends Migration
             DB::table('geo_cities')->insert(array_map(fn ($r) => array_combine(['country_code', 'country', 'state_code', 'state', 'code', 'name'], $r), $chunk));
         }
 
+        DB::table('departments')->insertOrIgnore([
+            ['code' => '27', 'name' => 'Chocó'],
+            ['code' => '94', 'name' => 'Guainía'],
+        ]);
         DB::table('municipalities')->insertOrIgnore([
             ['code' => '27086', 'department_code' => '27', 'name' => 'Belén De Bajirá'],
             ['code' => '94663', 'department_code' => '94', 'name' => 'Mapiripana'],

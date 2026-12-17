@@ -68,6 +68,37 @@ class ComplianceTest extends TestCase
         $this->assertSame('2027-01-21', TaxDeadline::query()->where('label', 'IVA noviembre–diciembre 2026')->first()->due_date->toDateString(), 'no pisa lo que el usuario confirmó');
     }
 
+    public function test_changing_vat_period_replaces_future_vat_deadlines(): void
+    {
+        $calendar = app(TaxCalendar::class);
+        $calendar->generate(Carbon::parse('2026-12-11'));
+        TaxDeadline::query()->where('label', 'IVA marzo–abril 2027')->update(['status' => 'presentada']);
+        DB::table('app_settings')->updateOrInsert(['company_id' => $this->company->id, 'key' => 'cumplimiento'], ['value' => json_encode(['iva_period' => 'Cuatrimestral'])]);
+
+        $calendar->generate(Carbon::parse('2026-12-11'));
+        $iva = TaxDeadline::query()->where('obligation', 'iva')->orderBy('label')->pluck('label')->all();
+
+        $this->assertSame(['IVA enero–abril 2027', 'IVA marzo–abril 2027', 'IVA mayo–agosto 2027', 'IVA septiembre–diciembre 2026'], $iva,
+            'Quita los bimestrales futuros sin tocar, conserva el que el usuario marcó y crea los cuatrimestrales');
+        $this->assertSame('2027-01-20', TaxDeadline::query()->where('label', 'IVA septiembre–diciembre 2026')->first()->due_date->toDateString());
+    }
+
+    public function test_saving_quarterly_vat_setting_rebuilds_deadlines_and_check_period(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-11 09:00'));
+        $this->seed(RolesSeeder::class);
+        $admin = User::factory()->create(['company_id' => $this->company->id]);
+        $admin->assignRole('Administrador');
+        app(TaxCalendar::class)->generate();
+
+        $this->actingAs($admin)->put('/configuracion/ajustes/cumplimiento', ['iva_period' => 'Cuatrimestral', 'withholding' => true, 'income_tax' => true])->assertRedirect();
+
+        $this->assertFalse(TaxDeadline::query()->where('label', 'IVA noviembre–diciembre 2026')->exists());
+        $this->assertSame('2027-01-20', TaxDeadline::query()->where('label', 'IVA septiembre–diciembre 2026')->first()?->due_date->toDateString());
+        $this->actingAs($admin)->get('/contabilidad/cumplimiento')->assertOk()
+            ->assertInertia(fn ($p) => $p->where('filters.desde', '2026-05-01')->where('filters.hasta', '2026-08-31'));
+    }
+
     public function test_period_check_flags_differences_and_unregistered_supplier_invoices(): void
     {
         $contact = $this->contact('800000002', 'Cliente Uno SAS');
@@ -103,7 +134,27 @@ class ComplianceTest extends TestCase
         $this->assertEquals(-40000, $r['rows'][1]['diff']);
     }
 
-    public function test_period_check_uses_historical_line_vat_and_fallbacks(): void
+    public function test_period_check_accounts_for_sales_discounts_and_credit_note_reversals(): void
+    {
+        $contact = $this->contact('800000005', 'Cliente con descuentos');
+        SalesDocument::withoutGlobalScopes()->forceCreate(['company_id' => $this->company->id, 'type' => 'FV', 'number' => 3, 'name' => 'FV-1-3', 'date' => '2026-11-10',
+            'contact_id' => $contact->id, 'subtotal' => 1000000, 'discount' => 200000, 'tax_total' => 190000, 'total' => 1190000, 'balance' => 0]);
+        $this->ledger('2026-11-10', '413524', 0, 1200000, $contact->id, 'FV-1-3');
+        $this->ledger('2026-11-10', config('accounting.defaults.sales_discounts'), 200000, 0, $contact->id, 'FV-1-3');
+
+        SalesDocument::withoutGlobalScopes()->forceCreate(['company_id' => $this->company->id, 'type' => 'NC', 'number' => 1, 'name' => 'NC-1-1', 'date' => '2026-11-15',
+            'contact_id' => $contact->id, 'subtotal' => 100000, 'discount' => 20000, 'tax_total' => 19000, 'total' => 119000, 'balance' => 0]);
+        $this->ledger('2026-11-15', '413524', 120000, 0, $contact->id, 'NC-1-1');
+        $this->ledger('2026-11-15', config('accounting.defaults.sales_discounts'), 0, 20000, $contact->id, 'NC-1-1');
+
+        $row = app(ComplianceCheck::class)->period('2026-11-01', '2026-11-30')['rows'][0];
+
+        $this->assertEquals(900000, $row['documents']);
+        $this->assertEquals(900000, $row['ledger']);
+        $this->assertTrue($row['ok']);
+    }
+
+    public function test_period_check_uses_historical_line_vat_fallbacks_and_ignores_purchase_orders(): void
     {
         $contact = $this->contact('800000004', 'Proveedor y cliente');
         $otherCompany = Company::create(['nit' => '900123457', 'dv' => '1', 'business_name' => 'Otra Empresa SAS', 'municipality_code' => '73001', 'department_code' => '73']);
@@ -140,6 +191,10 @@ class ComplianceTest extends TestCase
             $document('ND', "$side-debit", 3000);
             $adjustment = $document($side === 'sales' ? 'CT' : 'NA', "$side-adjustment", 999999);
             $item($adjustment, 4000, [['IVA', 4000, null]]);
+            if ($side === 'purchase') {
+                $order = $document('OC', 'purchase-order', 606723);
+                $item($order, 606723, [['IVA', 606723, null]]);
+            }
             $document($side === 'sales' ? 'FV' : 'FC', "$side-annulled", 999999, ['annulled_at' => '2026-11-11 00:00:00']);
             $document($side === 'sales' ? 'FV' : 'FC', "$side-other-period", 999999, ['date' => '2026-12-01']);
             $document($side === 'sales' ? 'FV' : 'FC', "$side-other-company", 999999, ['company_id' => $otherCompany->id]);

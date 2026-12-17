@@ -298,6 +298,62 @@ class PurchaseInboxTaxTest extends TestCase
         }
     }
 
+    public function test_extra_non_deductible_tax_becomes_its_own_untaxed_line(): void
+    {
+        DB::table('taxes')->insert(['id' => 7, 'company_id' => 1, 'type' => 'IVA', 'percentage' => 19, 'fixed_value' => false, 'active' => true]);
+        $data = [
+            'supplier' => ['nit' => '123'], 'number' => 'E6139321529', 'date' => '2026-12-16', 'due_date' => '',
+            'payment_means' => '1', 'kind' => 'Factura electrónica', 'cufe' => 'test',
+            'totals' => ['rounding' => 0.0, 'subtotal' => 25000.0, 'discount' => 0.0, 'charges' => 0.0, 'total' => 29800.0],
+            'lines' => [[
+                'description' => 'Cargos Fijos', 'quantity' => 1, 'price' => 25000, 'subtotal' => 25000, 'tax' => 4750, 'has_discount' => false,
+                'tax_scheme' => '01', 'tax_percent' => 19,
+                'extra_taxes' => [['scheme' => '04', 'name' => 'INC', 'percent' => 4.0, 'base' => 1250.0, 'amount' => 50.0]],
+            ]],
+        ];
+        $initial = $this->initial($data);
+
+        $this->assertCount(2, $initial['items']);
+        $this->assertSame(7, $initial['items'][0]['tax_id']);
+        $extra = $initial['items'][1];
+        $this->assertSame('Cuenta contable', $extra['type']);
+        $this->assertNull($extra['item_id']);
+        $this->assertNull($extra['tax_id']);
+        $this->assertSame(1, $extra['quantity']);
+        $this->assertSame(50.0, $extra['price']);
+        $this->assertStringContainsString('Impuesto al consumo 4 %', $extra['description']);
+        $this->assertStringContainsString('no descontable', $extra['description']);
+        $this->assertSame([], array_values(array_filter($initial['import_tax_warnings'], fn ($w) => str_contains($w, 'no coincide'))));
+        $this->assertNotEmpty(array_filter($initial['import_tax_warnings'], fn ($w) => str_contains($w, 'Ítem 2') && str_contains($w, 'cuenta')));
+    }
+
+    public function test_warns_when_the_imported_total_differs_from_the_invoice_total(): void
+    {
+        DB::table('taxes')->insert(['id' => 7, 'company_id' => 1, 'type' => 'IVA', 'percentage' => 19, 'fixed_value' => false, 'active' => true]);
+        $data = [
+            'supplier' => ['nit' => '123'], 'number' => 'FC1', 'date' => '2026-12-16', 'due_date' => '',
+            'payment_means' => '1', 'kind' => 'Factura electrónica', 'cufe' => 'test',
+            'totals' => ['rounding' => 0.0, 'subtotal' => 100.0, 'discount' => 0.0, 'charges' => 0.0, 'total' => 150.0],
+            'lines' => [['description' => 'Producto', 'quantity' => 1, 'price' => 100, 'subtotal' => 100, 'tax' => 19, 'has_discount' => false, 'tax_scheme' => '01', 'tax_percent' => 19]],
+        ];
+        $warnings = $this->initial($data)['import_tax_warnings'];
+
+        $this->assertNotEmpty(array_filter($warnings, fn ($w) => str_contains($w, 'no coincide') && str_contains($w, '119') && str_contains($w, '150')));
+    }
+
+    public function test_no_total_warning_when_the_invoice_total_matches(): void
+    {
+        DB::table('taxes')->insert(['id' => 7, 'company_id' => 1, 'type' => 'IVA', 'percentage' => 19, 'fixed_value' => false, 'active' => true]);
+        $data = [
+            'supplier' => ['nit' => '123'], 'number' => 'FC1', 'date' => '2026-12-16', 'due_date' => '',
+            'payment_means' => '1', 'kind' => 'Factura electrónica', 'cufe' => 'test',
+            'totals' => ['rounding' => 0.0, 'subtotal' => 100.0, 'discount' => 0.0, 'charges' => 0.0, 'total' => 119.0],
+            'lines' => [['description' => 'Producto', 'quantity' => 1, 'price' => 100, 'subtotal' => 100, 'tax' => 19, 'has_discount' => false, 'tax_scheme' => '01', 'tax_percent' => 19]],
+        ];
+
+        $this->assertSame([], $this->initial($data)['import_tax_warnings']);
+    }
+
     private function initial(array $data): array
     {
         $matcher = new class extends InvoiceProductMatcher {

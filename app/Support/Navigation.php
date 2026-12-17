@@ -36,6 +36,21 @@ final class Navigation
         return $menu;
     }
 
+    /** @return array<string, list<array<string, mixed>>> */
+    public static function configMenu(User $user): array
+    {
+        $menu = config('config_menu');
+        if ($user->isSuperadmin()) {
+            $menu['General'][] = [
+                'title' => 'Administración global',
+                'column' => 1,
+                'items' => [['label' => 'Administrar superadmins', 'url' => '/configuracion/superadmins']],
+            ];
+        }
+
+        return $menu;
+    }
+
     public static function allowed(?User $user, ?string $permission): bool
     {
         if ($permission === null) {
