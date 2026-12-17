@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\ResolveActiveCompany;
 use App\Models\AuditLog;
+use App\Support\CurrentCompany;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -41,6 +43,18 @@ class LoginController extends Controller
 
         RateLimiter::clear($key);
         $request->session()->regenerate();
+
+        // Entra a la última empresa usada con membresía activa; sin ninguna, no entra.
+        $request->session()->forget(CurrentCompany::SESSION_KEY);
+        $companyId = CurrentCompany::resolveFor($request->user());
+        if ($companyId === null) {
+            Auth::logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+            throw ValidationException::withMessages(['email' => ResolveActiveCompany::NO_ACCESS]);
+        }
+        CurrentCompany::activate($request->user(), $companyId);
+
         $request->user()->forceFill(['last_login_at' => now()])->saveQuietly();
         AuditLog::record('login', $request->user());
 

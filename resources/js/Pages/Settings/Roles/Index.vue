@@ -1,8 +1,11 @@
 <script setup>
-import { Head, Link } from '@inertiajs/vue3';
+import { Head, Link, router } from '@inertiajs/vue3';
 import PageHeader from '../../../Components/PageHeader.vue';
 
 defineProps({ roles: { type: Array, required: true } });
+
+// Las plantillas no se editan: «Personalizar» crea la copia de esta empresa y abre su edición.
+const customize = (r) => router.post(`/configuracion/perfiles/plantillas/${r.id}/personalizar`);
 </script>
 
 <template>
@@ -29,12 +32,18 @@ defineProps({ roles: { type: Array, required: true } });
                     </tr>
                 </thead>
                 <tbody>
-                    <tr v-for="r in roles" :key="r.id">
-                        <td class="font-semibold text-ink">{{ r.name }}</td>
+                    <tr v-for="r in roles" :key="`${r.template ? 't' : 'r'}${r.id}`">
+                        <td class="font-semibold text-ink">
+                            {{ r.name }}
+                            <span v-if="r.template" class="ml-[6px] text-[12px] font-normal text-muted" title="Perfil base; personalízalo para cambiarlo en esta empresa">(base)</span>
+                        </td>
                         <td>{{ r.users_count }}</td>
                         <td>{{ r.name === 'Administrador' ? 'Todos' : r.permissions_count }}</td>
                         <td>
-                            <Link v-if="r.name !== 'Administrador'" :href="`/configuracion/perfiles/${r.id}/editar`" class="text-primary" title="Editar">
+                            <button v-if="r.template && r.name !== 'Administrador'" type="button" class="text-primary" title="Personalizar" @click="customize(r)">
+                                <Icon icon="pen" />
+                            </button>
+                            <Link v-else-if="r.name !== 'Administrador'" :href="`/configuracion/perfiles/${r.id}/editar`" class="text-primary" title="Editar">
                                 <Icon icon="pen" />
                             </Link>
                         </td>

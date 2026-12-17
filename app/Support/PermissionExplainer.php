@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\User;
+use App\Support\Multiempresa\Teams;
 
 /**
  * Arma, en un solo lugar, el mensaje humano de cualquier permiso negado.
@@ -63,20 +64,21 @@ class PermissionExplainer
         return is_array($actions) && in_array($action, $actions, true);
     }
 
-    /** Administradores de la MISMA empresa del usuario. */
+    /** Administradores de la empresa activa del usuario (miembros activos con ese perfil en esa empresa). */
     private static function admins(?User $user): array
     {
-        if (! $user || ! $user->company_id) {
+        $companyId = $user ? CurrentCompany::forUser($user) : null;
+        if ($companyId === null) {
             return [];
         }
 
-        return User::query()
-            ->where('company_id', $user->company_id)
+        return Teams::using($companyId, fn () => User::query()
+            ->inCompany($companyId)
             ->role('Administrador')
             ->orderBy('id')
             ->get(['id', 'name'])
             ->map(fn (User $u) => ['id' => $u->id, 'name' => $u->name])
-            ->all();
+            ->all());
     }
 
     /** Une los nombres con ", " y la última con " o ". Null si no hay. */

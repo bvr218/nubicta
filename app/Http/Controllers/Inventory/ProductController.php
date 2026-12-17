@@ -13,6 +13,7 @@ use App\Models\ProductComboItem;
 use App\Models\ProductLine;
 use App\Models\Tax;
 use App\Models\Warehouse;
+use App\Support\CurrentCompany;
 use App\Support\DianUnitCatalog;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -297,7 +298,7 @@ class ProductController extends Controller
 
     private function validated(Request $request, ?Product $product = null): array
     {
-        $companyId = $request->user()->company_id;
+        $companyId = CurrentCompany::id();
 
         return $request->validate([
             'type' => ['required', Rule::in(array_keys(Product::TYPES))],
@@ -374,7 +375,7 @@ class ProductController extends Controller
 
     private function ivaResponsible(): bool
     {
-        $company = auth()->user()?->company;
+        $company = CurrentCompany::get();
 
         return (string) $company?->tax_regime === '48' || in_array('O-48', (array) ($company?->fiscal_responsibilities ?? []), true);
     }

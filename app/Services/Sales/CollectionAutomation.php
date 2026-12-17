@@ -176,7 +176,7 @@ class CollectionAutomation
     {
         $name = trim($name);
 
-        return $name === '' ? null : User::query()->where('company_id', CurrentCompany::id())
+        return $name === '' ? null : User::query()->inCompany(CurrentCompany::id())
             ->where(fn ($q) => $q->where('email', $name)->orWhere('name', 'like', "%$name%"))->value('id');
     }
 
