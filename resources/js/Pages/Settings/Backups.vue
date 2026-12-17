@@ -42,7 +42,7 @@ async function remove(b) {
         <form class="s-card p-[18px] text-[13px] text-[#34495e]" @submit.prevent="generate">
             <h2 class="text-[15px] font-bold">Descargar una copia</h2>
             <p class="mt-1">
-                Incluye toda la información de todas las empresas: terceros, productos, documentos, contabilidad, nómina, configuración, usuarios y archivos
+                Incluye toda la información de la empresa: terceros, productos, documentos, contabilidad, nómina, configuración, usuarios y archivos
                 (certificado digital, XML y adjuntos). Sirve para guardarla por tu cuenta o pasarte entre Nubicta nube y Nubicta privado.
             </p>
             <p class="mt-2 text-[12px] text-muted">El archivo queda cifrado con la contraseña que pongas aquí; sin ella no se puede abrir ni restaurar. Guárdala bien.</p>
@@ -57,8 +57,8 @@ async function remove(b) {
         <form v-if="canRestore" class="s-card p-[18px] text-[13px] text-[#34495e]" @submit.prevent="upload">
             <h2 class="text-[15px] font-bold">Restaurar una copia</h2>
             <p class="mt-1">
-                <b class="text-[#c62828]">Reemplaza toda la información actual de todas las empresas</b> por la del respaldo. Antes de empezar guardamos automáticamente una copia de lo que tienes ahora.
-                Tú conservas tu correo y contraseña y quedas como Administrador en todas las empresas del respaldo. Al terminar todos deben volver a ingresar.
+                <b class="text-[#c62828]">Reemplaza toda la información actual de la empresa</b> por la del respaldo. Antes de empezar guardamos automáticamente una copia de lo que tienes ahora.
+                Tú conservas tu correo y contraseña y quedas como Administrador en la empresa del respaldo. Al terminar todos deben volver a ingresar.
             </p>
             <input ref="fileInput" type="file" accept=".zip" class="mt-3 block w-full text-[12px]" @change="restore.file = $event.target.files[0]" />
             <p class="text-[11px] text-muted">Máximo {{ maxUpload }} MB.</p>
