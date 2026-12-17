@@ -158,6 +158,39 @@ class CompanyBackupImporterCompatibilityTest extends TestCase
         }
     }
 
+    public function test_it_maps_shared_roles_to_the_target_company_copy(): void
+    {
+        Schema::create('roles', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+            $table->string('guard_name');
+            $table->unsignedBigInteger('team_id')->nullable();
+        });
+        DB::table('roles')->insert([
+            ['id' => 80, 'name' => 'Administrador', 'guard_name' => 'web', 'team_id' => null],
+            ['id' => 81, 'name' => 'Administrador', 'guard_name' => 'web', 'team_id' => 6],
+            ['id' => 82, 'name' => 'Administrador', 'guard_name' => 'web', 'team_id' => 7],
+        ]);
+
+        $zipPath = $this->backupZip([['id' => 17, 'nit' => '900123456']]);
+        try {
+            $zip = new ZipArchive;
+            $this->assertTrue($zip->open($zipPath) === true);
+            $zip->setPassword('backup-pass');
+            $method = new \ReflectionMethod(CompanyBackupImporter::class, 'sharedIdMap');
+            $map = $method->invoke(app(CompanyBackupImporter::class), [
+                'shared' => ['roles' => ['5' => ['name' => 'Administrador', 'guard_name' => 'web']]],
+                'tables' => [],
+            ], $zip, 6);
+            $zip->close();
+
+            $this->assertSame(81, $map['roles']['5']);
+        } finally {
+            unlink($zipPath);
+            Schema::dropIfExists('roles');
+        }
+    }
+
     public function test_it_builds_id_map_from_non_seekable_zip_streams(): void
     {
         Schema::create('tenant_test_rows', function (Blueprint $table) {

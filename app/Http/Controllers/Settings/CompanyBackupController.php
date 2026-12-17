@@ -13,6 +13,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -42,11 +43,12 @@ class CompanyBackupController extends BackupController
     public function store(Request $request): RedirectResponse
     {
         $this->authorizeCompanyAdmin($request);
-        $companyId = $this->companyFor($request)->id;
+        $company = $this->companyFor($request);
+        $companyId = $company->id;
         $data = $request->validate(['password' => ['required', 'string', 'min:8', 'confirmed']], [], ['password' => 'contraseña del respaldo']);
         $this->ensureCompanyIdle($companyId);
         $backup = Backup::query()->create([
-            'kind' => 'respaldo', 'label' => 'Manual',
+            'kind' => 'respaldo', 'label' => 'Manual de '.$company->business_name,
             'user_id' => $request->user()->id, 'user_name' => $request->user()->name,
         ]);
         $this->queue(new BuildCompanyBackup($backup->id, $data['password'], $companyId));
@@ -57,10 +59,21 @@ class CompanyBackupController extends BackupController
     public function download(Request $request, Backup $backup): StreamedResponse
     {
         $this->authorizeCompanyAdmin($request);
-        abort_unless($this->belongsToCompany($backup, $this->companyFor($request)->id), 404);
+        $company = $this->companyFor($request);
+        abort_unless($this->belongsToCompany($backup, $company->id), 404);
         abort_unless($backup->kind === 'respaldo' && $backup->status === 'listo' && $backup->path, 404);
 
-        return Storage::disk(config('backup.disk'))->download($backup->path, basename($backup->path));
+        $companyName = trim((string) $company->trade_name);
+        if ($companyName === '') {
+            $companyName = $company->person_type === 'natural'
+                ? trim(implode(' ', array_filter([$company->first_name, $company->last_name])))
+                : trim((string) $company->business_name);
+        }
+        $companyName = $companyName !== '' ? $companyName : 'empresa-'.$company->id;
+        $filename = (Str::slug($companyName) ?: 'empresa-'.$company->id)
+            .'-respaldo-'.$backup->created_at->format('Ymd-His').'-'.$backup->id.'.zip';
+
+        return Storage::disk(config('backup.disk'))->download($backup->path, $filename);
     }
 
     public function restore(Request $request, BackupImporter $importer): RedirectResponse

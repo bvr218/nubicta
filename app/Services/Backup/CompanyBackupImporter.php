@@ -6,6 +6,7 @@ use App\Events\BackupRestored;
 use App\Models\Backup;
 use App\Models\Company;
 use App\Models\User;
+use App\Support\Multiempresa\Teams;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -78,7 +79,7 @@ class CompanyBackupImporter extends BackupImporter
         $oldLocalFiles = [];
         $oldPublicFiles = [];
         $idMap = [];
-        $sharedIdMap = $this->sharedIdMap($manifest, $zip);
+        $sharedIdMap = $this->sharedIdMap($manifest, $zip, $companyId);
 
         try {
             $tableData = [];
@@ -105,7 +106,7 @@ class CompanyBackupImporter extends BackupImporter
             }
 
             try {
-                DB::transaction(function () use (
+                $user = DB::transaction(function () use (
                     $zip,
                     $tableData,
                     $scope,
@@ -115,6 +116,7 @@ class CompanyBackupImporter extends BackupImporter
                     $companyId,
                     $sourceCompanyId,
                     $sharedIdMap,
+                    $me,
                     $sealed,
                     $codec,
                     &$oldLocalFiles,
@@ -202,6 +204,8 @@ class CompanyBackupImporter extends BackupImporter
                             fclose($stream);
                         }
                     }
+
+                    return $this->keepRestorer($me, $companyId);
                 });
             } finally {
                 if ($driver === 'mysql') {
@@ -209,7 +213,6 @@ class CompanyBackupImporter extends BackupImporter
                 }
             }
 
-            $user = $this->keepRestorer($me, $companyId);
             DB::table('users')->where('company_id', $companyId)->update(['remember_token' => null]);
             $files = $this->restoreFiles(
                 $zip,
@@ -287,6 +290,10 @@ class CompanyBackupImporter extends BackupImporter
                         }
                     } elseif ($kind === 'pivot') {
                         if (($row['model_type'] ?? null) !== (new User)->getMorphClass()) {
+                            continue;
+                        }
+                        $teamKey = app(PermissionRegistrar::class)->teamsKey;
+                        if (array_key_exists($teamKey, $row) && (int) $row[$teamKey] !== $sourceCompanyId) {
                             continue;
                         }
                         if (! isset($ownedKeys['users']['id'][(string) ($row['model_id'] ?? '')])) {
@@ -420,19 +427,35 @@ class CompanyBackupImporter extends BackupImporter
         return $map;
     }
 
-    private function sharedIdMap(array $manifest, ZipArchive $zip): array
+    private function sharedIdMap(array $manifest, ZipArchive $zip, ?int $companyId = null): array
     {
         $map = ['roles' => [], 'permissions' => []];
+        $findTargetId = function (string $type, array $item) use ($companyId) {
+            if ($type === 'roles' && $companyId !== null) {
+                $teamKey = app(PermissionRegistrar::class)->teamsKey;
+                if (Schema::hasColumn('roles', $teamKey)) {
+                    return Teams::companyRole(
+                        (string) $item['name'],
+                        $companyId,
+                        (string) ($item['guard_name'] ?? 'web'),
+                    )?->getKey();
+                }
+            }
+
+            $query = DB::table($type)->where('name', $item['name']);
+            if (isset($item['guard_name'])) {
+                $query->where('guard_name', $item['guard_name']);
+            }
+
+            return $query->value('id');
+        };
+
         foreach (['roles', 'permissions'] as $type) {
             foreach (($manifest['shared'][$type] ?? []) as $sourceId => $item) {
                 if (! is_array($item) || ! isset($item['name'])) {
                     continue;
                 }
-                $query = DB::table($type)->where('name', $item['name']);
-                if (isset($item['guard_name'])) {
-                    $query->where('guard_name', $item['guard_name']);
-                }
-                $targetId = $query->value('id');
+                $targetId = $findTargetId($type, $item);
                 if ($targetId !== null) {
                     $map[$type][(string) $sourceId] = $targetId;
                 }
@@ -448,11 +471,7 @@ class CompanyBackupImporter extends BackupImporter
                         if (! is_array($row) || ! isset($row['id'], $row['name'])) {
                             continue;
                         }
-                        $query = DB::table($type)->where('name', $row['name']);
-                        if (isset($row['guard_name'])) {
-                            $query->where('guard_name', $row['guard_name']);
-                        }
-                        $targetId = $query->value('id');
+                        $targetId = $findTargetId($type, $row);
                         if ($targetId !== null) {
                             $map[$type][(string) $row['id']] = $targetId;
                         }
@@ -518,6 +537,10 @@ class CompanyBackupImporter extends BackupImporter
                 return null;
             }
             $row['model_id'] = $idMap['users'][(string) $row['model_id']];
+            $teamKey = app(PermissionRegistrar::class)->teamsKey;
+            if (array_key_exists($teamKey, $row)) {
+                $row[$teamKey] = $companyId;
+            }
         }
 
         foreach ($row as $column => $value) {
@@ -552,7 +575,7 @@ class CompanyBackupImporter extends BackupImporter
         }
         $user->forgetCachedPermissions();
         app(PermissionRegistrar::class)->forgetCachedPermissions();
-        $user->assignRole('Administrador');
+        Teams::forUserIn($user, $companyId, fn (User $u) => $u->hasRole('Administrador') ? null : $u->assignRole('Administrador'));
 
         return $user;
     }

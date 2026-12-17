@@ -49,7 +49,8 @@ class RestoreCompanyBackup implements ShouldBeEncrypted, ShouldQueue
 
         $safety = Backup::query()->create([
             'kind' => 'respaldo', 'status' => 'procesando',
-            'label' => 'Automático antes de restaurar', 'user_id' => $user->id, 'user_name' => $user->name,
+            'label' => 'Automático antes de restaurar de '.$company->business_name,
+            'user_id' => $user->id, 'user_name' => $user->name,
         ]);
         $exporter->exportForCompany($safety, $this->password, $this->companyId);
 
@@ -76,6 +77,7 @@ class RestoreCompanyBackup implements ShouldBeEncrypted, ShouldQueue
         Backup::query()->whereKey($this->backupId)->whereIn('user_id', $companyUserIds)
             ->update(['status' => 'error', 'message' => mb_substr($e->getMessage(), 0, 500), 'finished_at' => now()]);
         Backup::query()->whereIn('user_id', $companyUserIds)->where('status', 'procesando')
-            ->where('label', 'Automático antes de restaurar')->update(['status' => 'error', 'message' => 'Se interrumpió.']);
+            ->where('label', 'like', 'Automático antes de restaurar de %')
+            ->update(['status' => 'error', 'message' => 'Se interrumpió.']);
     }
 }

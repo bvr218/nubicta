@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Spatie\Permission\PermissionRegistrar;
 
 final class CompanyBackupScope
 {
@@ -127,13 +128,17 @@ final class CompanyBackupScope
             if (in_array($table, ['model_has_roles', 'model_has_permissions'], true)
                 && in_array('model_id', $this->columns($table), true)
                 && in_array('model_type', $this->columns($table), true)) {
-                $orWhere(function (Builder $q) use ($alias, $companyId) {
+                $orWhere(function (Builder $q) use ($alias, $companyId, $table) {
                     $q->where("$alias.model_type", (new User)->getMorphClass())
                         ->whereExists(function (Builder $users) use ($alias, $companyId) {
                             $users->selectRaw('1')->from('users as tenant_scope_user')
                                 ->whereColumn('tenant_scope_user.id', "$alias.model_id")
                                 ->where('tenant_scope_user.company_id', $companyId);
                         });
+                    $teamKey = app(PermissionRegistrar::class)->teamsKey;
+                    if (in_array($teamKey, $this->columns($table), true)) {
+                        $q->where("$alias.$teamKey", $companyId);
+                    }
                 });
             }
 

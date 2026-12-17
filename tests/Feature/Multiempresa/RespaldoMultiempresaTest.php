@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\Multiempresa;
 
+use App\Events\BackupRestored;
+use App\Jobs\RestoreCompanyBackup;
 use App\Models\Backup;
 use App\Models\Company;
 use App\Models\CompanyUser;
@@ -9,11 +11,15 @@ use App\Models\Role;
 use App\Models\User;
 use App\Services\Backup\BackupExporter;
 use App\Services\Backup\BackupImporter;
+use App\Services\Backup\CompanyBackupExporter;
+use App\Services\Backup\CompanyBackupImporter;
 use App\Support\CurrentCompany;
 use App\Support\Multiempresa\Teams;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
@@ -94,6 +100,114 @@ class RespaldoMultiempresaTest extends TestCase
         $zip->setPassword(self::CLAVE);
 
         return $zip;
+    }
+
+    public function test_descarga_de_respaldo_usa_el_nombre_de_la_empresa(): void
+    {
+        $admin = $this->usuario([$this->uno->id => true, $this->dos->id => true]);
+        $this->rolEn($admin, $this->uno->id, 'Administrador');
+        $this->uno->update(['trade_name' => 'Comercial Uno']);
+
+        $backup = Backup::query()->create([
+            'kind' => 'respaldo', 'status' => 'listo', 'path' => 'backups/respaldo.zip',
+            'user_id' => $admin->id, 'user_name' => $admin->name,
+        ]);
+        Storage::disk('local')->put($backup->path, 'zip');
+
+        $filename = 'comercial-uno-respaldo-'.$backup->created_at->format('Ymd-His').'-'.$backup->id.'.zip';
+        $this->enUno($admin)->get("/configuracion/respaldos/{$backup->id}/descargar")->assertDownload($filename);
+
+        $this->uno->update([
+            'trade_name' => null, 'person_type' => 'natural', 'first_name' => 'Ana', 'last_name' => 'Pérez',
+        ]);
+        $backup = Backup::query()->create([
+            'kind' => 'respaldo', 'status' => 'listo', 'path' => 'backups/respaldo-natural.zip',
+            'user_id' => $admin->id, 'user_name' => $admin->name,
+        ]);
+        Storage::disk('local')->put($backup->path, 'zip');
+
+        $filename = 'ana-perez-respaldo-'.$backup->created_at->format('Ymd-His').'-'.$backup->id.'.zip';
+        $this->enUno($admin)->get("/configuracion/respaldos/{$backup->id}/descargar")->assertDownload($filename);
+    }
+
+    public function test_respaldo_manual_muestra_el_nombre_de_la_empresa(): void
+    {
+        Queue::fake();
+        $admin = $this->usuario([$this->uno->id => true]);
+        $this->rolEn($admin, $this->uno->id, 'Administrador');
+
+        $this->enUno($admin)->post('/configuracion/respaldos', [
+            'password' => 'segura123', 'password_confirmation' => 'segura123',
+        ])->assertRedirect();
+
+        $this->assertSame('Manual de Empresa Uno', Backup::query()->firstOrFail()->label);
+    }
+
+    public function test_respaldo_automatico_muestra_el_nombre_de_la_empresa_y_se_marca_si_falla(): void
+    {
+        $admin = $this->usuario([$this->uno->id => true]);
+        $restore = Backup::query()->create([
+            'kind' => 'restaurar', 'status' => 'pendiente', 'label' => 'Respaldo de Empresa Uno',
+            'path' => 'imports/restaurar.zip', 'user_id' => $admin->id, 'user_name' => $admin->name,
+        ]);
+        Storage::disk('local')->put($restore->path, 'zip');
+
+        $exporter = \Mockery::mock(CompanyBackupExporter::class);
+        $exporter->shouldReceive('exportForCompany')->once()->withArgs(
+            fn (Backup $backup, string $password, int $companyId) => $backup->label === 'Automático antes de restaurar de Empresa Uno'
+                && $password === self::CLAVE
+                && $companyId === $this->uno->id
+        );
+        $importer = \Mockery::mock(CompanyBackupImporter::class);
+        $importer->shouldReceive('inspectForCompany')->once()->andReturn([]);
+        $importer->shouldReceive('importForCompany')->once();
+
+        $job = new RestoreCompanyBackup($restore->id, self::CLAVE, $this->uno->id, $admin->id, 'password');
+        $job->handle($exporter, $importer);
+
+        $safety = Backup::query()->where('kind', 'respaldo')->firstOrFail();
+        $this->assertSame('Automático antes de restaurar de Empresa Uno', $safety->label);
+
+        $job->failed(new \RuntimeException('fallo de prueba'));
+        $this->assertSame('error', $safety->fresh()->status);
+    }
+
+    public function test_restaurar_respaldo_de_empresa_no_duplica_el_rol_del_restaurador(): void
+    {
+        Event::fake([BackupRestored::class]);
+        $admin = $this->usuario([$this->uno->id => true], ['email' => 'admin@empresa.test']);
+        $this->rolEn($admin, $this->uno->id, 'Administrador');
+
+        $backup = Backup::query()->create([
+            'kind' => 'respaldo', 'label' => 'Manual', 'user_id' => $admin->id, 'user_name' => $admin->name,
+        ]);
+        app(CompanyBackupExporter::class)->exportForCompany($backup, self::CLAVE, $this->uno->id);
+        $this->assertSame('listo', $backup->fresh()->status);
+
+        $restore = Backup::query()->create([
+            'kind' => 'restaurar', 'status' => 'pendiente', 'label' => 'Restaurar prueba',
+            'path' => $backup->path, 'user_id' => $admin->id, 'user_name' => $admin->name,
+        ]);
+        app(CompanyBackupImporter::class)->importForCompany(
+            $restore,
+            Storage::disk('local')->path($backup->path),
+            self::CLAVE,
+            $admin,
+            'nueva-clave',
+            $this->uno->id,
+        );
+
+        $restoredAdmin = User::query()->where('email', 'admin@empresa.test')->where('company_id', $this->uno->id)->firstOrFail();
+        $assignments = DB::table('model_has_roles')
+            ->join('roles', 'roles.id', '=', 'model_has_roles.role_id')
+            ->where('model_has_roles.model_type', $restoredAdmin->getMorphClass())
+            ->where('model_has_roles.model_id', $restoredAdmin->id)
+            ->where('model_has_roles.team_id', $this->uno->id)
+            ->where('roles.name', 'Administrador')
+            ->get(['model_has_roles.role_id', 'roles.team_id']);
+
+        $this->assertCount(1, $assignments);
+        $this->assertSame($this->uno->id, (int) $assignments->first()->team_id);
     }
 
     /** @return list<array<string, mixed>> */

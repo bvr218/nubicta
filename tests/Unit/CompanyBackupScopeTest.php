@@ -39,6 +39,7 @@ class CompanyBackupScopeTest extends TestCase
             $table->foreignId('record_id')->constrained('tenant_records');
         });
         Schema::create('model_has_roles', function (Blueprint $table) {
+            $table->unsignedBigInteger('team_id');
             $table->unsignedBigInteger('role_id');
             $table->unsignedBigInteger('model_id');
             $table->string('model_type');
@@ -55,8 +56,9 @@ class CompanyBackupScopeTest extends TestCase
         ]);
         DB::table('record_lines')->insert([['id' => 11, 'record_id' => 101], ['id' => 22, 'record_id' => 202]]);
         DB::table('model_has_roles')->insert([
-            ['role_id' => 1, 'model_id' => 10, 'model_type' => (new User)->getMorphClass()],
-            ['role_id' => 1, 'model_id' => 20, 'model_type' => (new User)->getMorphClass()],
+            ['team_id' => 1, 'role_id' => 1, 'model_id' => 10, 'model_type' => (new User)->getMorphClass()],
+            ['team_id' => 2, 'role_id' => 1, 'model_id' => 10, 'model_type' => (new User)->getMorphClass()],
+            ['team_id' => 2, 'role_id' => 1, 'model_id' => 20, 'model_type' => (new User)->getMorphClass()],
         ]);
     }
 
@@ -82,6 +84,7 @@ class CompanyBackupScopeTest extends TestCase
         $this->assertSame([1], $scope->query('tenant_record_links', 1)->orderBy('id')->pluck('id')->all());
         $this->assertSame([11], $scope->query('record_lines', 1)->orderBy('id')->pluck('id')->all());
         $this->assertSame([10], $scope->query('model_has_roles', 1)->orderBy('model_id')->pluck('model_id')->all());
+        $this->assertSame([1], $scope->query('model_has_roles', 1)->pluck('team_id')->all());
         $this->assertSame([], $scope->query('roles', 1)->pluck('id')->all());
     }
 }
