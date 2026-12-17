@@ -263,6 +263,18 @@ class DianXmlTest extends TestCase
         $this->assertSignatureValid((new XadesSigner($bundle))->sign($built['xml'], 'third party'), $bundle);
     }
 
+    public function test_credit_and_debit_notes_do_not_carry_withholding_tax_total(): void
+    {
+        // El esquema UBL de CreditNote y DebitNote no tiene WithholdingTaxTotal: la DIAN rechaza el documento (ZB01).
+        $ref = ['number' => 'SETP990000001', 'key' => str_repeat('a', 96), 'date' => '2026-10-14'];
+        foreach (['NC' => 'CreditNote', 'ND' => 'DebitNote'] as $kind => $root) {
+            $xml = (new UblBuilder)->build(['kind' => $kind, 'reference' => $ref] + $this->invoice())['xml'];
+            $this->assertStringContainsString('<'.$root.' ', $xml);
+            $this->assertStringNotContainsString('WithholdingTaxTotal', $xml);
+        }
+        $this->assertStringContainsString('WithholdingTaxTotal', (new UblBuilder)->build($this->invoice())['xml']);
+    }
+
     private function payroll(): array
     {
         return [
