@@ -12,6 +12,10 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->scoped(\App\Services\Documents\Numbering::class);
         $this->app->scoped(\App\Services\Api\Webhooks::class);
+        $this->app->bind(\App\Http\Controllers\Settings\BackupController::class, \App\Http\Controllers\Settings\CompanyBackupController::class);
+        $this->app->bind(\App\Http\Middleware\LogoutAfterRestore::class, \App\Http\Middleware\CompanyLogoutAfterRestore::class);
+        $this->app->bind(\App\Services\Backup\BackupExporter::class, \App\Services\Backup\CompanyBackupExporter::class);
+        $this->app->bind(\App\Services\Backup\BackupImporter::class, \App\Services\Backup\CompanyBackupImporter::class);
     }
 
     public function boot(): void

@@ -5,15 +5,19 @@ namespace App\Services\Backup;
 use App\Events\BackupRestored;
 use App\Models\Backup;
 use App\Models\User;
+use App\Support\Multiempresa\LegacyMembershipUpgrade;
+use App\Support\Multiempresa\Teams;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
+use Spatie\Permission\PermissionRegistrar;
 use ZipArchive;
 
 /**
- * Restaura un respaldo de Nubicta (de nube o de privado): reemplaza todos los datos de la empresa y sus archivos.
- * Se hace en una sola transaccion; si algo falla no se cambia nada. Quien restaura conserva su usuario y contraseña.
+ * Restaura un respaldo de Nubicta (de nube o de privado): reemplaza todos los datos de todas las empresas y sus archivos.
+ * Se hace en una sola transaccion; si algo falla no se cambia nada. Quien restaura conserva su usuario y contraseña y
+ * queda como Administrador en cada empresa del respaldo; los demás usuarios quedan como vienen en el respaldo.
  */
 class BackupImporter
 {
@@ -34,7 +38,6 @@ class BackupImporter
         if ((int) ($manifest['format'] ?? 0) > (int) config('backup.format')) {
             throw new RuntimeException('El respaldo es de una versión más nueva de Nubicta. Actualiza este sistema antes de restaurarlo.');
         }
-
         return $manifest;
     }
 
@@ -48,8 +51,13 @@ class BackupImporter
         $sealed = SealedColumns::map();
         $skipped = [];
         $rows = 0;
+        // Respaldo de antes de varias empresas: sin membresías ni roles por empresa (ver LegacyMembershipUpgrade).
+        $legacy = ! isset($manifest['tables']['company_user']);
+        $teamKey = app(PermissionRegistrar::class)->teamsKey;
+        // Sus asignaciones no traen team_id, que en una base nueva no tiene valor por omisión: 0 = sin empresa.
+        $defaults = $legacy ? ['model_has_roles' => [$teamKey => 0], 'model_has_permissions' => [$teamKey => 0]] : [];
 
-        DB::transaction(function () use ($zip, $manifest, $codec, $targetTables, $sealed, &$skipped, &$rows) {
+        $user = DB::transaction(function () use ($zip, $manifest, $codec, $targetTables, $sealed, $me, $legacy, $defaults, &$skipped, &$rows) {
             DB::statement('SET FOREIGN_KEY_CHECKS=0');
             try {
                 foreach ($manifest['tables'] as $table => $info) {
@@ -71,7 +79,7 @@ class BackupImporter
                         if (! is_array($row)) {
                             continue;
                         }
-                        $row = array_intersect_key($row, $columns);
+                        $row = array_intersect_key($row, $columns) + ($defaults[$table] ?? []);
                         foreach ($row as $k => $v) {
                             if (is_string($v)) {
                                 $row[$k] = match ($modes[$k] ?? null) {
@@ -94,44 +102,70 @@ class BackupImporter
                         $rows += count($batch);
                     }
                 }
+                if ($legacy) {
+                    // Las membresías de ahora apuntarían a otras personas: se rehacen desde users.company_id.
+                    DB::table('company_user')->delete();
+                    LegacyMembershipUpgrade::run();
+                }
             } finally {
                 DB::statement('SET FOREIGN_KEY_CHECKS=1');
             }
+
+            // Dentro de la transacción: si quien restaura no puede quedar como administrador, no se cambia nada.
+            return $this->keepRestorer($me);
         });
 
-        $user = $this->keepRestorer($me);
         $files = $this->restoreFiles($zip, $manifest, $codec);
         $zip->close();
 
+        // No cambia la identidad de nadie: invalida las cookies «recordarme» que traiga el respaldo o que existieran antes,
+        // igual que LogoutAfterRestore cierra las sesiones abiertas.
         DB::table('users')->update(['remember_token' => null]);
         Cache::forever(self::epochKey(), now()->timestamp);
         event(new BackupRestored($user, $restorerPassword, $manifest));
 
         $backup->update(['status' => 'listo', 'finished_at' => now(), 'summary' => [
-            'empresa' => $manifest['company']['name'] ?? null, 'origen' => $manifest['edition'] ?? null, 'fecha' => $manifest['created_at'] ?? null,
+            'empresa' => $manifest['installation'] ?? $manifest['company']['name'] ?? null, 'origen' => $manifest['edition'] ?? null, 'fecha' => $manifest['created_at'] ?? null,
             'filas' => $rows, 'archivos' => $files, 'omitidas' => $skipped,
         ]]);
     }
 
-    /** Quien restaura sigue entrando con su correo y contraseña actuales, como administrador. */
+    /**
+     * Quien restaura sigue entrando con su correo y contraseña actuales y queda con membresía activa y el perfil
+     * Administrador (la copia de cada empresa) en todas las empresas del respaldo, para poder volver a manejar las
+     * copias. Solo se toca su propia cuenta; los demás usuarios quedan tal como vienen en el respaldo.
+     */
     private function keepRestorer(array $me): User
     {
+        $companyIds = DB::table('companies')->orderBy('id')->pluck('id')->map(fn ($id) => (int) $id)->all();
         $existing = DB::table('users')->where('email', $me['email'])->first();
         if ($existing) {
             DB::table('users')->where('id', $existing->id)->update(['password' => $me['password'], 'active' => 1]);
-            $user = User::query()->findOrFail($existing->id);
+            $userId = (int) $existing->id;
         } else {
             $columns = array_flip(app(BackupExporter::class)->columns('users'));
             $row = array_intersect_key($me, $columns);
             unset($row['id']);
-            $row['company_id'] = DB::table('companies')->orderBy('id')->value('id') ?? $row['company_id'] ?? null;
-            $user = User::query()->findOrFail(DB::table('users')->insertGetId($row));
+            $row['company_id'] = $companyIds[0] ?? null;
+            $userId = (int) DB::table('users')->insertGetId($row);
         }
-        $user->forgetCachedPermissions();
-        app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
-        $user->assignRole('Administrador');
 
-        return $user;
+        $now = now();
+        DB::table('company_user')->upsert(
+            array_map(fn ($companyId) => ['company_id' => $companyId, 'user_id' => $userId, 'active' => 1, 'created_at' => $now, 'updated_at' => $now], $companyIds),
+            ['company_id', 'user_id'],
+            ['active', 'updated_at'],
+        );
+
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+        $user = User::query()->findOrFail($userId);
+        foreach ($companyIds as $companyId) {
+            // assignRole con equipo usa la copia de la empresa (HasCompanyRoles), nunca la plantilla.
+            Teams::forUserIn($user, $companyId, fn (User $u) => $u->hasRole('Administrador') ? null : $u->assignRole('Administrador'));
+        }
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+
+        return $user->fresh();
     }
 
     private function restoreFiles(ZipArchive $zip, array $manifest, SecretCodec $codec): int

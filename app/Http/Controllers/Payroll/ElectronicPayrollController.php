@@ -8,6 +8,7 @@ use App\Models\Company;
 use App\Models\PayrollDocument;
 use App\Services\Payroll\ElectronicPayroll;
 use App\Services\Payroll\PayrollMailer;
+use App\Support\CurrentCompany;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -172,7 +173,7 @@ class ElectronicPayrollController extends Controller
         if ($data['note_prefix'] === $data['prefix']) {
             throw \Illuminate\Validation\ValidationException::withMessages(['note_prefix' => 'Debes usar un prefijo diferente al del documento soporte de nómina.']);
         }
-        $company = $request->user()->company;
+        $company = CurrentCompany::get();
         $company->update(['payroll_settings' => [...($company->payroll_settings ?? []), 'electronic' => [...$current, ...$data]]]);
 
         return redirect('/nomina/documentos?tab=configuracion')->with('success', 'Se guardó la configuración de nómina electrónica.');

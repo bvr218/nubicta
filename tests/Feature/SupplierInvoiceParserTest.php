@@ -93,6 +93,38 @@ XML;
         $this->assertSame(94400.0, $data['totals']['total']);
     }
 
+    public function test_reads_every_tax_of_a_line_and_keeps_the_first_as_primary(): void
+    {
+        $two = '<cac:TaxTotal><cbc:TaxAmount currencyID="COP">4750.00</cbc:TaxAmount><cac:TaxSubtotal><cbc:TaxableAmount currencyID="COP">25000.00</cbc:TaxableAmount><cbc:TaxAmount currencyID="COP">4750.00</cbc:TaxAmount><cac:TaxCategory><cbc:Percent>19.00</cbc:Percent><cac:TaxScheme><cbc:ID>01</cbc:ID><cbc:Name>IVA</cbc:Name></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal></cac:TaxTotal>'
+            .'<cac:TaxTotal><cbc:TaxAmount currencyID="COP">50.00</cbc:TaxAmount><cac:TaxSubtotal><cbc:TaxableAmount currencyID="COP">1250.00</cbc:TaxableAmount><cbc:TaxAmount currencyID="COP">50.00</cbc:TaxAmount><cac:TaxCategory><cbc:Percent>4.00</cbc:Percent><cac:TaxScheme><cbc:ID>04</cbc:ID><cbc:Name>INC</cbc:Name></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal></cac:TaxTotal>';
+        $xml = preg_replace('#<cac:InvoiceLine>(.*?)<cac:TaxTotal>.*?</cac:TaxTotal>#s', '<cac:InvoiceLine>$1'.$two, $this->xml());
+
+        $line = (new SupplierInvoiceParser)->parse($xml)['lines'][0];
+
+        $this->assertSame('01', $line['tax_scheme']);
+        $this->assertSame(19.0, $line['tax_percent']);
+        $this->assertSame(4750.0, $line['tax']);
+        $this->assertSame([['scheme' => '04', 'name' => 'INC', 'percent' => 4.0, 'base' => 1250.0, 'amount' => 50.0]], $line['extra_taxes']);
+    }
+
+    public function test_one_tax_total_with_two_subtotals_uses_the_first_subtotal_amount(): void
+    {
+        $one = '<cac:TaxTotal><cbc:TaxAmount currencyID="COP">4800.00</cbc:TaxAmount>'
+            .'<cac:TaxSubtotal><cbc:TaxableAmount currencyID="COP">25000.00</cbc:TaxableAmount><cbc:TaxAmount currencyID="COP">4750.00</cbc:TaxAmount><cac:TaxCategory><cbc:Percent>19.00</cbc:Percent><cac:TaxScheme><cbc:ID>01</cbc:ID><cbc:Name>IVA</cbc:Name></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal>'
+            .'<cac:TaxSubtotal><cbc:TaxableAmount currencyID="COP">1250.00</cbc:TaxableAmount><cbc:TaxAmount currencyID="COP">50.00</cbc:TaxAmount><cac:TaxCategory><cbc:Percent>4.00</cbc:Percent><cac:TaxScheme><cbc:ID>04</cbc:ID><cbc:Name>INC</cbc:Name></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal></cac:TaxTotal>';
+        $xml = preg_replace('#<cac:InvoiceLine>(.*?)<cac:TaxTotal>.*?</cac:TaxTotal>#s', '<cac:InvoiceLine>$1'.$one, $this->xml());
+
+        $line = (new SupplierInvoiceParser)->parse($xml)['lines'][0];
+
+        $this->assertSame(4750.0, $line['tax']);
+        $this->assertSame(50.0, $line['extra_taxes'][0]['amount']);
+    }
+
+    public function test_line_with_a_single_tax_has_no_extra_taxes(): void
+    {
+        $this->assertSame([], (new SupplierInvoiceParser)->parse($this->xml())['lines'][0]['extra_taxes']);
+    }
+
     public function test_pos_equivalent_document_is_a_purchase_support(): void
     {
         $data = (new SupplierInvoiceParser)->parse($this->xml('20'));

@@ -63,6 +63,9 @@ class SettingsPageController extends Controller
         }
 
         $this->save($page, $data);
+        if ($page === 'cumplimiento') {
+            app(\App\Services\Taxes\TaxCalendar::class)->generate(); // un cambio de periodo del IVA rehace los vencimientos futuros
+        }
 
         return back()->with('success', 'Configuración guardada');
     }
