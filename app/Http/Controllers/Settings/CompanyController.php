@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Department;
 use App\Models\Municipality;
 use App\Support\ColombianNit;
+use App\Support\CurrentCompany;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -20,7 +21,7 @@ class CompanyController extends Controller
 
     public function edit(Request $request): Response
     {
-        $company = $request->user()->company;
+        $company = CurrentCompany::get();
 
         return Inertia::render('Settings/Company', [
             'company' => $company,
@@ -41,7 +42,7 @@ class CompanyController extends Controller
 
     public function update(Request $request): RedirectResponse
     {
-        $company = $request->user()->company;
+        $company = CurrentCompany::get();
         $data = $request->validate([
             'person_type' => ['required', Rule::in(['juridica', 'natural'])],
             'identification_type' => ['required', Rule::in(array_keys(config('erp.identification_types')))],

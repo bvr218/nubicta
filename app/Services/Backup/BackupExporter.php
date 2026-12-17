@@ -6,10 +6,14 @@ use App\Models\Backup;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use RuntimeException;
 use ZipArchive;
 
-/** Genera el ZIP de respaldo (datos en JSON por tabla + archivos), cifrado con AES-256 y la contraseña elegida. */
+/**
+ * Genera el ZIP de respaldo de toda la instalación (todas las empresas, con sus membresías y perfiles por empresa):
+ * datos en JSON por tabla + archivos, cifrado con AES-256 y la contraseña elegida.
+ */
 class BackupExporter
 {
     public function export(Backup $backup, string $password): void
@@ -18,7 +22,8 @@ class BackupExporter
         $disk = Storage::disk(config('backup.disk'));
         $tmp = storage_path('app/tmp/backup-'.$backup->id.'-'.bin2hex(random_bytes(4)));
         File::ensureDirectoryExists($tmp.'/data');
-        $relative = 'backups/nubicta-respaldo-'.now()->format('Ymd-His').'-'.$backup->id.'.zip';
+        $installation = (string) config('app.name');
+        $relative = 'backups/'.(Str::slug($installation) ?: 'nubicta').'-respaldo-'.now()->format('Ymd-His').'-'.$backup->id.'.zip';
         $zipPath = $disk->path($relative);
         File::ensureDirectoryExists(dirname($zipPath));
 
@@ -65,15 +70,16 @@ class BackupExporter
                 }
             }
 
-            $company = DB::table('companies')->orderBy('id')->first(['business_name', 'nit']);
+            $companies = DB::table('companies')->orderBy('id')->get(['business_name as name', 'nit'])->map(fn ($c) => (array) $c)->all();
             $manifest = [
                 'app' => 'nubicta', 'format' => config('backup.format'), 'edition' => config('backup.edition'), 'created_at' => now()->toIso8601String(),
-                'company' => ['name' => $company?->business_name, 'nit' => $company?->nit],
+                'installation' => $installation, 'companies' => $companies,
                 'migrations' => DB::table('migrations')->orderBy('id')->pluck('migration'),
                 'tables' => $tables, 'files' => $files, 'public' => $public,
             ];
             $add('manifest.json', null, json_encode($manifest, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
-            $zip->addFromString('LEEME.txt', "Respaldo de Nubicta. Contiene toda la información de la empresa {$company?->business_name}.\n"
+            $names = implode(', ', array_column($companies, 'name'));
+            $zip->addFromString('LEEME.txt', "Respaldo de {$installation}. Contiene toda la información de sus empresas: {$names}.\n"
                 ."Los archivos están cifrados (AES-256) con la contraseña que elegiste al generarlo.\n"
                 ."Para restaurarlo: Configuración > Copias de seguridad > Restaurar, en Nubicta nube o en Nubicta privado.\n");
             if (! $zip->close()) {

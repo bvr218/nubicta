@@ -8,6 +8,7 @@ use App\Models\Contact;
 use App\Models\PurchaseDocument;
 use App\Models\SalesDocument;
 use App\Services\Mail\CompanyMailer;
+use App\Support\CurrentCompany;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Message;
@@ -50,7 +51,7 @@ class PortfolioController extends Controller
         $cfg = self::SIDES[$side];
         $today = now()->toDateString();
         $balances = DB::table($cfg['table'])
-            ->where('company_id', $request->user()->company_id)
+            ->where('company_id', CurrentCompany::id())
             ->whereIn('type', $cfg['types'])
             ->where('status', '!=', 'annulled')
             ->where('balance', '!=', 0)
@@ -111,7 +112,7 @@ class PortfolioController extends Controller
     public function sendStatement(Request $request, Contact $contact): RedirectResponse
     {
         $data = $request->validate(['email' => ['required', 'email']]);
-        $companyId = $request->user()->company_id;
+        $companyId = CurrentCompany::id();
         if (! CompanyMailer::configured($companyId)) {
             return back()->with('error', 'Configura el servidor de correo en Configuración > Correos');
         }
@@ -119,7 +120,7 @@ class PortfolioController extends Controller
             return back()->with('error', "El correo {$data['email']} está bloqueado");
         }
         $docs = $this->dues('clientes', $contact, false);
-        $company = $request->user()->company;
+        $company = CurrentCompany::get();
         $from = $company?->business_name ?: trim("{$company?->first_name} {$company?->last_name}");
         [$fromEmail, $fromName] = CompanyMailer::from($companyId, $from);
         $html = view('mail.statement', ['contact' => $contact, 'docs' => $docs, 'company' => $from, 'date' => now()->translatedFormat('j \d\e F \d\e Y'),

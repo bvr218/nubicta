@@ -54,7 +54,7 @@ class VerificationController extends Controller
                 'selects' => [
                     ['name' => 'estado', 'label' => 'Estado', 'options' => ['Verificado', 'Sin verificar']],
                     ['name' => 'tipo', 'label' => 'Tipo comprobante', 'options' => $types],
-                    ['name' => 'creado', 'label' => 'Creado por', 'options' => User::query()->orderBy('name')->pluck('name')->all()],
+                    ['name' => 'creado', 'label' => 'Creado por', 'options' => User::query()->inCompany((int) CurrentCompany::id(), false)->orderBy('name')->pluck('name')->all()],
                 ],
                 'info' => 'Al verificar un comprobante queda bloqueado: no se puede editar ni anular hasta que se le quite la verificación.',
                 'buttons' => [

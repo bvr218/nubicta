@@ -11,6 +11,7 @@ use App\Models\PriceList;
 use App\Models\Seller;
 use App\Models\Tax;
 use App\Support\ColombianNit;
+use App\Support\CurrentCompany;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -192,9 +193,9 @@ class ContactController extends Controller
             'identificationTypes' => config('erp.identification_types'),
             'countries' => config('countries'),
             'responsibilities' => config('erp.fiscal_responsibilities'),
-            'cityLabel' => ($m = Municipality::with('department')->find($contact ? $contact->municipality_code : auth()->user()?->company?->municipality_code))
+            'cityLabel' => ($m = Municipality::with('department')->find($contact ? $contact->municipality_code : CurrentCompany::get()?->municipality_code))
                 ? "{$m->name} - {$m->department?->name}" : '',
-            'defaultMunicipality' => $contact ? null : auth()->user()?->company?->municipality_code,
+            'defaultMunicipality' => $contact ? null : CurrentCompany::get()?->municipality_code,
             'sellers' => Seller::where('active', true)->orderBy('name')->get(['id', 'name']),
             'priceLists' => PriceList::where('active', true)->orderBy('position')->get(['id', 'name']),
             'withholdings' => Tax::where('active', true)->whereIn('type', self::CUSTOMER_WITHHOLDINGS)->orderBy('type')->orderBy('name')
@@ -204,7 +205,7 @@ class ContactController extends Controller
 
     private function validated(Request $request, ?Contact $contact = null): array
     {
-        $companyId = $request->user()->company_id;
+        $companyId = CurrentCompany::id();
 
         return $request->validate([
             'is_customer' => ['boolean'], 'is_supplier' => ['boolean'], 'is_employee' => ['boolean'], 'is_other' => ['boolean'],
