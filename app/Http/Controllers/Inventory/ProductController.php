@@ -28,9 +28,10 @@ class ProductController extends Controller
     public function index(Request $request): Response
     {
         $lists = PriceList::where('active', true)->orderBy('position')->get(['id', 'name']);
+        $costs = (bool) $request->user()?->can('inventario.ver_costos');
 
         $products = $this->query($request)
-            ->with(['taxes:id,name', 'prices', 'line:id,name'])
+            ->with(['taxes:id,name,type,percentage', 'prices', 'line:id,name'])
             ->when($request->input('orden'), fn ($q, $o) => $q->orderBy($o === 'codigo' ? 'code' : 'name'), fn ($q) => $q->latest('id'))
             ->paginate($request->integer('per_page', 10))
             ->withQueryString()
@@ -45,10 +46,12 @@ class ProductController extends Controller
                 'taxes' => $p->taxes->pluck('name')->implode(', '),
                 'stock' => $p->stock_control ? (float) $p->stock : null,
                 'active' => $p->active,
+                ...($costs ? $this->profitability($p, $lists->first()?->id) : []),
             ]);
 
         return Inertia::render('Inventory/Products/Index', [
             'products' => $products,
+            'canSeeCosts' => $costs,
             'tabs' => DashboardController::tabs('productos'),
             'priceListNames' => $lists->pluck('name'),
             'filters' => [
@@ -250,6 +253,29 @@ class ProductController extends Controller
                     'taxes' => $p->taxes,
                 ])
         );
+    }
+
+    /**
+     * Costo promedio y rentabilidad proyectada de un producto con su precio de venta (el de la primera lista).
+     * La utilidad se mide sobre el precio sin IVA: si el precio lo trae incluido, se le descuenta.
+     * Sin costo o sin precio no hay rentabilidad que mostrar (null), no un 100 % engañoso.
+     *
+     * @return array{cost: ?float, profit: ?float, margin: ?float}
+     */
+    private function profitability(Product $p, ?int $listId): array
+    {
+        $cost = (float) $p->average_cost;
+        $price = (float) $p->prices->firstWhere('price_list_id', $listId)?->value;
+        if ($p->tax_included && $price > 0) {
+            $price /= 1 + (float) $p->taxes->whereIn('type', ['IVA', 'Impoconsumo'])->sum('percentage') / 100;
+        }
+        $known = $cost > 0 && $price > 0;
+
+        return [
+            'cost' => $cost > 0 ? round($cost, 2) : null,
+            'profit' => $known ? round($price - $cost, 2) : null,
+            'margin' => $known ? round(($price - $cost) / $price * 100, 1) : null,
+        ];
     }
 
     private function query(Request $request)
