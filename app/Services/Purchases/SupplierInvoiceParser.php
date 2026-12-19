@@ -77,6 +77,18 @@ class SupplierInvoiceParser
             if ($baseQuantity !== '' && (! is_numeric($baseQuantity) || (float) $baseQuantity <= 0)) {
                 throw new RuntimeException('La cantidad base del precio debe ser mayor que cero.');
             }
+            // Todos los impuestos del ítem: el primero es el principal (el que se descuenta, p. ej. IVA); los demás
+            // (p. ej. INC 4 % de telefonía sobre parte del valor) no se descuentan y van al gasto o costo.
+            $subtotals = array_map(function ($sub) {
+                $sub->registerXPathNamespace('cbc', self::NS['cbc']);
+                $sub->registerXPathNamespace('cac', self::NS['cac']);
+                $sv = fn (string $p) => trim((string) ($sub->xpath($p)[0] ?? ''));
+
+                return [
+                    'scheme' => $sv('cac:TaxCategory/cac:TaxScheme/cbc:ID'), 'name' => $sv('cac:TaxCategory/cac:TaxScheme/cbc:Name'),
+                    'percent' => (float) $sv('cac:TaxCategory/cbc:Percent'), 'base' => (float) $sv('cbc:TaxableAmount'), 'amount' => (float) $sv('cbc:TaxAmount'),
+                ];
+            }, $line->xpath('cac:TaxTotal/cac:TaxSubtotal') ?: []);
             $lines[] = [
                 'code' => $lv('cac:Item/cac:StandardItemIdentification/cbc:ID') ?: $lv('cac:Item/cac:SellersItemIdentification/cbc:ID'),
                 'description' => $lv('cac:Item/cbc:Description'),
@@ -84,9 +96,10 @@ class SupplierInvoiceParser
                 'price' => self::unitPrice((float) $lv('cac:Price/cbc:PriceAmount'), $baseQuantity, (float) $lv("cbc:$qtyTag"), $lv('cbc:LineExtensionAmount'), $line),
                 'subtotal' => (float) $lv('cbc:LineExtensionAmount'),
                 'tax_percent' => (float) $lv('cac:TaxTotal/cac:TaxSubtotal/cac:TaxCategory/cbc:Percent'),
-                'tax' => (float) $lv('cac:TaxTotal/cbc:TaxAmount'),
+                'tax' => count($subtotals) > 1 ? $subtotals[0]['amount'] : (float) $lv('cac:TaxTotal/cbc:TaxAmount'),
                 // 01 IVA, 04 INC (impoconsumo)...: el comprador no descuenta el INC, lo lleva al costo o gasto.
                 'tax_scheme' => $lv('cac:TaxTotal/cac:TaxSubtotal/cac:TaxCategory/cac:TaxScheme/cbc:ID'),
+                'extra_taxes' => array_values(array_filter(array_slice($subtotals, 1), fn ($t) => $t['amount'] != 0.0)),
                 'has_discount' => (bool) $line->xpath('cac:AllowanceCharge[cbc:ChargeIndicator="false" or cbc:ChargeIndicator="0"] | cac:Price/cac:AllowanceCharge[cbc:ChargeIndicator="false" or cbc:ChargeIndicator="0"]'),
             ];
         }
