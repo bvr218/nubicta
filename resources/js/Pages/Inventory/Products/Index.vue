@@ -15,6 +15,7 @@ const props = defineProps({
     lines: { type: Array, required: true },
     groups: { type: Array, required: true },
     priceListNames: { type: Array, required: true },
+    canSeeCosts: { type: Boolean, default: false },
 });
 
 const f = reactive({ q: '', linea: '', grupo: '', tipo: '', estado: '', saldo: '', ...props.filters });
@@ -142,7 +143,9 @@ const download = (base, f) => (window.location.href = base + (base.includes('?')
                         <th>Nombre</th>
                         <th>Código</th>
                         <th>Unidad</th>
-                        <th class="text-right">Precios</th>
+                        <th v-if="canSeeCosts" class="text-right">Costo</th>
+                        <th class="text-right">Precio de venta</th>
+                        <th v-if="canSeeCosts" class="text-right" title="Utilidad proyectada: precio de venta sin IVA menos costo promedio">Rentabilidad</th>
                         <th>Impuestos</th>
                         <th class="text-right">Stock</th>
                         <th>Estado</th>
@@ -158,9 +161,18 @@ const download = (base, f) => (window.location.href = base + (base.includes('?')
                         </td>
                         <td>{{ p.code }}</td>
                         <td>{{ p.unit }}</td>
+                        <td v-if="canSeeCosts" class="whitespace-nowrap text-right" title="Costo promedio de compra">{{ p.cost === null ? '—' : `$${money(p.cost)}` }}</td>
                         <td class="whitespace-nowrap text-right">
+                            <span v-if="!p.prices.length" class="text-muted">—</span>
                             <span v-if="p.prices.length" :title="p.prices.map((v, i) => `${priceListNames[i] ?? ''}: $${money(v)}`).join('\n')">${{ money(p.prices[0]) }} COP</span>
                             <span v-if="p.prices.length > 1" class="ml-1 text-primary" :title="p.prices.map((v, i) => `${priceListNames[i] ?? ''}: $${money(v)}`).join('\n')">•••</span>
+                        </td>
+                        <td v-if="canSeeCosts" class="whitespace-nowrap text-right">
+                            <template v-if="p.margin !== null">
+                                <span :class="p.profit < 0 ? 'text-danger' : 'text-[#2e7d32]'">{{ p.margin.toLocaleString('es-CO', { maximumFractionDigits: 1 }) }} %</span>
+                                <div class="text-[11px] text-muted">${{ money(p.profit) }}</div>
+                            </template>
+                            <span v-else class="text-muted" :title="p.cost === null ? 'Sin costo: aún no tiene compras' : 'Sin precio de venta'">—</span>
                         </td>
                         <td>{{ p.taxes || '—' }}</td>
                         <td class="text-right" :class="{ 'text-danger': p.stock !== null && p.stock <= 0 }">{{ p.stock === null ? '—' : qty(p.stock) }}</td>
