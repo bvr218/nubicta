@@ -81,7 +81,7 @@ class SupplierInvoiceParser
                 'code' => $lv('cac:Item/cac:StandardItemIdentification/cbc:ID') ?: $lv('cac:Item/cac:SellersItemIdentification/cbc:ID'),
                 'description' => $lv('cac:Item/cbc:Description'),
                 'quantity' => (float) $lv("cbc:$qtyTag"),
-                'price' => (float) $lv('cac:Price/cbc:PriceAmount') / ($baseQuantity !== '' ? (float) $baseQuantity : 1),
+                'price' => self::unitPrice((float) $lv('cac:Price/cbc:PriceAmount'), $baseQuantity, (float) $lv("cbc:$qtyTag"), $lv('cbc:LineExtensionAmount'), $line),
                 'subtotal' => (float) $lv('cbc:LineExtensionAmount'),
                 'tax_percent' => (float) $lv('cac:TaxTotal/cac:TaxSubtotal/cac:TaxCategory/cbc:Percent'),
                 'tax' => (float) $lv('cac:TaxTotal/cbc:TaxAmount'),
@@ -162,6 +162,27 @@ class SupplierInvoiceParser
                 'total' => (float) $v('/*/cac:LegalMonetaryTotal/cbc:PayableAmount'),
             ],
         ];
+    }
+
+    /**
+     * Precio por unidad. La norma dice que PriceAmount es el precio de BaseQuantity unidades, pero muchos emisores
+     * (este sistema incluido) informan el precio unitario y repiten en BaseQuantity la cantidad del renglón.
+     * Se toma la lectura que mejor reconstruye el valor del renglón (LineExtensionAmount más descuentos menos cargos).
+     */
+    private static function unitPrice(float $amount, string $baseQuantity, float $quantity, string $lineAmount, \SimpleXMLElement $line): float
+    {
+        $base = $baseQuantity !== '' ? (float) $baseQuantity : 1.0;
+        if ($base == 1.0 || $quantity == 0.0 || ! is_numeric($lineAmount)) {
+            return $amount / $base;
+        }
+        $gross = (float) $lineAmount;
+        foreach ($line->xpath('cac:AllowanceCharge') ?: [] as $ac) {
+            $ac->registerXPathNamespace('cbc', self::NS['cbc']);
+            $charge = in_array(strtolower(trim((string) ($ac->xpath('cbc:ChargeIndicator')[0] ?? ''))), ['true', '1'], true);
+            $gross += ($charge ? -1 : 1) * (float) ($ac->xpath('cbc:Amount')[0] ?? 0);
+        }
+
+        return abs($amount * $quantity - $gross) < abs($amount / $base * $quantity - $gross) ? $amount : $amount / $base;
     }
 
     public static function documentClass(string $root, string $typeCode): ?string
