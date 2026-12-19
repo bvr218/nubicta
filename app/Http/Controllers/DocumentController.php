@@ -258,8 +258,13 @@ class DocumentController extends Controller
     {
         \App\Support\CurrentCompany::set((int) $request->input('c'));
         $doc = DocumentLocator::find((string) $request->input('k', 'ventas'), $id);
+        $sheet = self::sheet($doc);
+        // El correo lleva la factura en hoja completa: la tirilla POS queda para la impresora del mostrador.
+        if ($request->input('f') === 'Básico') {
+            $sheet['doc']['print_format'] = 'Básico';
+        }
 
-        return Inertia::render('Documents/Print', self::sheet($doc) + ['company' => self::company($doc->company_id), 'bare' => true]);
+        return Inertia::render('Documents/Print', $sheet + ['company' => self::company($doc->company_id), 'bare' => true]);
     }
 
     /** @return array{doc: array, resolution: mixed} */

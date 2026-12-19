@@ -47,10 +47,9 @@ class DocumentMailer
                     $m->replyTo($company->email, $from);
                 }
                 $m->html(view('mail.document', ['doc' => $doc, 'company' => $from])->render());
+                $m->attach($pdf, ['as' => "{$doc->name}.pdf", 'mime' => 'application/pdf']);
                 if ($zip) {
                     $m->attach($zip['path'], ['as' => $zip['name'], 'mime' => 'application/zip']);
-                } else {
-                    $m->attach($pdf, ['as' => "{$doc->name}.pdf", 'mime' => 'application/pdf']);
                 }
             });
         } finally {
@@ -64,7 +63,7 @@ class DocumentMailer
     /** Genera el PDF con Chromium sin interfaz a partir de la vista de impresion firmada. */
     public function pdf(SalesDocument|Receipt $doc): string
     {
-        $url = URL::temporarySignedRoute('documents.signed-print', now()->addMinutes(5), ['id' => $doc->id, 'c' => $doc->company_id, 'k' => DocumentLocator::kind($doc)]);
+        $url = URL::temporarySignedRoute('documents.signed-print', now()->addMinutes(5), ['id' => $doc->id, 'c' => $doc->company_id, 'k' => DocumentLocator::kind($doc), 'f' => 'Básico']);
         $file = sys_get_temp_dir().'/doc_'.$doc->id.'_'.bin2hex(random_bytes(4)).'.pdf';
         $process = new Process([
             config('services.chromium', '/usr/bin/chromium'), '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',

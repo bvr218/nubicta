@@ -5,6 +5,6 @@
     @if ($doc->due_date && (float) $doc->balance > 0)
         <p>Fecha de vencimiento: {{ \Illuminate\Support\Carbon::parse($doc->due_date)->format('d/m/Y') }}.</p>
     @endif
-    <p>Encontrará adjunta la representación gráfica del documento.</p>
+    <p>Adjuntamos el PDF de <b>{{ $doc->name }}</b> para abrirlo directamente. Si el documento es electrónico, también va el ZIP con el XML de la DIAN.</p>
     <p>Cordialmente,<br>{{ $company }}</p>
 </div>
