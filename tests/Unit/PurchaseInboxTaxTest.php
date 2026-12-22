@@ -5,6 +5,7 @@ namespace Tests\Unit;
 use App\Models\DianInboxDocument;
 use App\Models\AuditLog;
 use App\Models\DocumentType;
+use App\Http\Controllers\DocumentFormController;
 use App\Services\Accounting\AccountResolver;
 use App\Services\Documents\Numbering;
 use App\Services\Documents\TradeRegistrar;
@@ -125,6 +126,15 @@ class PurchaseInboxTaxTest extends TestCase
             $table->decimal('value', 18, 2);
             $table->date('due_date')->nullable();
         });
+        Schema::create('dian_inbox_documents', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('company_id');
+            $table->string('cufe');
+            $table->string('document_class');
+            $table->string('related_cufe')->nullable();
+            $table->string('status');
+            $table->unsignedBigInteger('purchase_document_id')->nullable();
+        });
         Schema::create('ledger_lines', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('company_id');
@@ -163,7 +173,7 @@ class PurchaseInboxTaxTest extends TestCase
     protected function tearDown(): void
     {
         CurrentCompany::set(null);
-        foreach (['ledger_lines', 'purchase_document_payments', 'purchase_document_item_taxes', 'purchase_document_items', 'fixed_assets', 'products', 'accounts', 'contact_people', 'purchase_documents', 'document_types', 'taxes', 'contacts'] as $table) {
+        foreach (['ledger_lines', 'dian_inbox_documents', 'purchase_document_payments', 'purchase_document_item_taxes', 'purchase_document_items', 'fixed_assets', 'products', 'accounts', 'contact_people', 'purchase_documents', 'document_types', 'taxes', 'contacts'] as $table) {
             Schema::dropIfExists($table);
         }
         parent::tearDown();
@@ -217,6 +227,58 @@ class PurchaseInboxTaxTest extends TestCase
         $this->assertSame(108, $items[2]['price']);
         $this->assertSame(8.0, $items[2]['discount']);
         $this->assertSame(10.0, $items[3]['discount']);
+    }
+
+    public function test_initial_selects_purchase_note_types_and_uses_invoice_payment_means_for_credit_default(): void
+    {
+        DB::table('document_types')->insert([
+            ['id' => 10, 'company_id' => 1, 'type' => 'NC', 'active' => true, 'code' => 'C1'],
+            ['id' => 11, 'company_id' => 1, 'type' => 'NC', 'active' => true, 'code' => 'C2'],
+            ['id' => 20, 'company_id' => 1, 'type' => 'ND', 'active' => true, 'code' => '1'],
+        ]);
+        DB::table('purchase_documents')->insert([
+            'id' => 1, 'company_id' => 1, 'contact_id' => 1, 'type' => 'FC', 'document_type_id' => 30,
+            'name' => 'FC-1-1', 'status' => 'issued', 'balance' => 1000,
+        ]);
+        DB::table('dian_inbox_documents')->insert([
+            'id' => 1, 'company_id' => 1, 'cufe' => 'base', 'document_class' => 'FC',
+            'status' => 'Causada', 'purchase_document_id' => 1,
+        ]);
+
+        $base = [
+            'supplier' => ['nit' => '123'], 'number' => 'NC1', 'date' => '2026-01-01', 'due_date' => '',
+            'payment_means' => '1', 'kind' => 'Nota crédito', 'cufe' => 'credit-note', 'related_cufe' => 'base',
+            'totals' => ['rounding' => 0.0], 'lines' => [],
+        ];
+        $creditNote = $this->initialFor($base, 'NC');
+        $debitNote = $this->initialFor(array_replace($base, ['number' => 'ND1', 'cufe' => 'debit-note', 'kind' => 'Nota débito']), 'ND');
+        $creditTerms = $this->initialFor(array_replace($base, ['payment_means' => '2', 'cufe' => 'credit-terms']), 'NC');
+
+        $this->assertSame(10, $creditNote['document_type']);
+        $this->assertFalse($creditNote['credit']);
+        $this->assertSame(20, $debitNote['document_type']);
+        $this->assertTrue($creditTerms['credit']);
+        $this->assertSame('ND', DocumentFormController::FORMS['compras/notas-debito/crear']['doc']);
+    }
+
+    public function test_initial_uses_fallback_types_when_purchase_document_types_are_not_configured(): void
+    {
+        DB::table('purchase_documents')->insert([
+            'id' => 1, 'company_id' => 1, 'contact_id' => 1, 'type' => 'FC', 'document_type_id' => 30,
+            'name' => 'FC-1-1', 'status' => 'issued', 'balance' => 1000,
+        ]);
+        DB::table('dian_inbox_documents')->insert([
+            'id' => 1, 'company_id' => 1, 'cufe' => 'base', 'document_class' => 'FC',
+            'status' => 'Causada', 'purchase_document_id' => 1,
+        ]);
+        $data = [
+            'supplier' => ['nit' => '123'], 'number' => 'NC1', 'date' => '2026-01-01', 'due_date' => '',
+            'payment_means' => '1', 'kind' => 'Nota', 'cufe' => 'note', 'related_cufe' => 'base',
+            'totals' => ['rounding' => 0.0], 'lines' => [],
+        ];
+
+        $this->assertSame('NC-C1', $this->initialFor($data, 'NC')['document_type']);
+        $this->assertSame('ND-1', $this->initialFor($data, 'ND')['document_type']);
     }
 
     public function test_rounding_is_accounted_as_an_untaxed_line_with_both_signs(): void
@@ -356,6 +418,11 @@ class PurchaseInboxTaxTest extends TestCase
 
     private function initial(array $data): array
     {
+        return $this->initialFor($data, 'FC');
+    }
+
+    private function initialFor(array $data, string $documentClass): array
+    {
         $matcher = new class extends InvoiceProductMatcher {
             public function suggestions(DianInboxDocument $doc, array $data): array
             {
@@ -373,6 +440,8 @@ class PurchaseInboxTaxTest extends TestCase
                 return $this->data;
             }
         };
-        return $inbox->initial(new DianInboxDocument(['document_class' => 'FC']));
+        return $inbox->initial(new DianInboxDocument([
+            'document_class' => $documentClass, 'related_cufe' => $data['related_cufe'] ?? null, 'status' => 'Pendiente',
+        ]));
     }
 }

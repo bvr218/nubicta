@@ -229,7 +229,7 @@ class PurchaseInbox
         }
         preg_match('/^([A-Za-z]*)(.*)$/', $data['number'], $m);
         $isNote = in_array($doc->document_class, ['NC', 'ND', 'NA'], true);
-        $credit = $isNote || $data['payment_means'] === '2';
+        $credit = $data['payment_means'] === '2';
         $relatedPurchase = null;
         if ($isNote) {
             if (! $this->canCause($doc)) {
@@ -242,7 +242,7 @@ class PurchaseInbox
 
         return [
             'inbox_id' => $doc->id, 'date' => $data['date'] ?: now()->toDateString(),
-            'document_type' => $purchaseType === 'NC' ? 'NC-C1' : $this->documentType($contact->id, $purchaseType),
+            'document_type' => $this->documentType($contact->id, $purchaseType),
             'contact_id' => $contact->id, 'contact_label' => "{$contact->identification} - {$contact->name}",
             'related_id' => $relatedPurchase?->id,
             'related_label' => $relatedPurchase ? "{$relatedPurchase->name} - {$contact->name}" : null,
@@ -284,14 +284,17 @@ class PurchaseInbox
         }
     }
 
-    /** Tipo de factura de compra (Compra / Gasto) usado la ultima vez con el proveedor; si es nuevo, el primero. */
-    private function documentType(int $contactId, string $kind): ?int
+    /** Tipo de comprobante usado la ultima vez con el proveedor; si es nuevo, el primero o el fallback. */
+    private function documentType(int $contactId, string $kind): int|string
     {
-        $active = DocumentType::query()->where('type', $kind)->where('active', true)->orderBy('code')->pluck('id');
+        $fallbackCode = $kind === 'NC' ? 'C1' : '1';
+        $active = DocumentType::query()->where('type', $kind)->where('active', true)
+            ->when($kind === 'NC', fn ($query) => $query->where('code', $fallbackCode))
+            ->orderBy('code')->pluck('id');
         $last = PurchaseDocument::query()->where('contact_id', $contactId)->where('type', $kind)->whereIn('document_type_id', $active)
             ->latest('id')->value('document_type_id');
 
-        return $last ?? $active->first();
+        return $last ?? $active->first() ?? "{$kind}-{$fallbackCode}";
     }
 
     public function canCause(DianInboxDocument $doc): bool
