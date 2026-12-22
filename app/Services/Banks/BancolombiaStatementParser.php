@@ -31,6 +31,18 @@ class BancolombiaStatementParser
     {
         $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
         $rows = in_array($ext, ['xlsx', 'xls', 'ods'], true) ? $this->sheetRows($path) : $this->textRows($path);
+
+        return $this->parseRows($rows, $year);
+    }
+
+    /** @return array{format:string, lines:list<array{date:string, description:?string, branch:?string, reference:?string, document:?string, amount:float, balance:?float}>, opening:?float, closing:?float} */
+    public function parseText(string $text, ?int $year = null): array
+    {
+        return $this->parseRows($this->textRowsFromString($text), $year);
+    }
+
+    private function parseRows(array $rows, ?int $year): array
+    {
         $rows = array_values(array_filter($rows, fn ($r) => count(array_filter($r, fn ($c) => trim((string) $c) !== '')) > 0));
         if (! $rows) {
             throw new RuntimeException('El archivo está vacío.');
@@ -71,6 +83,12 @@ class BancolombiaStatementParser
     private function textRows(string $path): array
     {
         $text = file_get_contents($path);
+
+        return $this->textRowsFromString($text);
+    }
+
+    private function textRowsFromString(string $text): array
+    {
         if (! mb_check_encoding($text, 'UTF-8')) {
             $text = mb_convert_encoding($text, 'UTF-8', 'Windows-1252');
         }

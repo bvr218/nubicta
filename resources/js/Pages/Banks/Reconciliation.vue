@@ -54,13 +54,16 @@ const submitUpload = () => upload.post('/bancos/conciliacion/importar', { forceF
     </section>
 
     <section class="s-card mt-[14px] p-4 text-[12px]">
-        <h3 class="text-[13px] font-bold">Importar extracto Bancolombia</h3>
-        <p class="mt-1 text-muted">Descarga los movimientos desde la Sucursal Virtual (Personas o Empresas) en Excel, CSV o TXT. Se reconocen las columnas FECHA, DESCRIPCIÓN, SUCURSAL/CANAL, REFERENCIA, DCTO., VALOR (o DÉBITO y CRÉDITO) y SALDO, y también el archivo plano sin encabezado. Los movimientos ya importados no se duplican.</p>
+        <h3 class="text-[13px] font-bold">Importar extracto</h3>
+        <p class="mt-1 text-muted">Descarga los movimientos de tu banco en Excel, CSV o TXT. Se reconocen las columnas FECHA, DESCRIPCIÓN, SUCURSAL/CANAL, REFERENCIA, DCTO., VALOR (o DÉBITO y CRÉDITO) y SALDO, y también el archivo plano sin encabezado. Los PDF se convierten con IA; los movimientos ya importados no se duplican.</p>
         <form class="mt-3 flex flex-wrap items-end gap-3" @submit.prevent="submitUpload">
-            <input type="file" accept=".xlsx,.xls,.csv,.txt,.ods,.prn" class="text-[12px]" @change="upload.file = $event.target.files[0]" />
+            <input type="file" accept=".xlsx,.xls,.csv,.txt,.ods,.prn,.pdf,application/pdf" class="text-[12px]" @change="upload.file = $event.target.files[0]" />
             <label class="flex flex-col gap-1">Año (si el extracto trae fechas dd/mm) <input v-model="upload.year" type="number" class="s-input h-[32px] w-[110px]" /></label>
             <button type="submit" class="s-btn s-btn-primary" :disabled="upload.processing || !upload.file"><Icon icon="file-import" /> Importar</button>
-            <span v-if="upload.errors.file || errors.file" class="text-[#c62828]">{{ upload.errors.file || errors.file }}</span>
+            <span v-if="upload.errors.file || errors.file" class="text-[#c62828]">
+                {{ upload.errors.file || errors.file }}
+                <a v-if="upload.errors.ai_diagnostic || errors.ai_diagnostic" :href="upload.errors.ai_diagnostic || errors.ai_diagnostic" class="ml-1 underline">ver más detalles</a>
+            </span>
         </form>
     </section>
 

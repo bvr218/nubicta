@@ -5,13 +5,18 @@ namespace App\Http\Controllers\Banks;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\DashboardController;
 use App\Models\BankAccount;
+use App\Services\Banks\BankPdfAiDiagnosticException;
 use App\Services\Banks\BankReconciler;
+use App\Support\CurrentCompany;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ReconciliationController extends Controller
 {
@@ -57,19 +62,38 @@ class ReconciliationController extends Controller
     {
         $request->validate([
             'bank_account_id' => ['required', 'integer', 'exists:bank_accounts,id'],
-            'file' => ['required', 'file', 'max:10240', 'extensions:csv,txt,xlsx,xls,ods,prn'],
+            'file' => ['required', 'file', 'max:10240', 'extensions:csv,txt,xlsx,xls,ods,prn,pdf'],
             'year' => ['nullable', 'integer', 'min:2000', 'max:2100'],
-        ], ['file.required' => 'Selecciona el archivo del extracto', 'file.extensions' => 'El archivo debe ser Excel (xlsx/xls), CSV o TXT']);
+        ], ['file.required' => 'Selecciona el archivo del extracto', 'file.extensions' => 'El archivo debe ser PDF, Excel (xlsx/xls), CSV o TXT']);
         $bank = BankAccount::query()->findOrFail($request->integer('bank_account_id'));
         $file = $request->file('file');
         try {
             $r = $this->reconciler->import($bank, $file->getRealPath(), $file->getClientOriginalName(), $request->integer('year') ?: (int) now()->year);
+        } catch (BankPdfAiDiagnosticException $e) {
+            throw ValidationException::withMessages([
+                'file' => $e->getMessage(),
+                'ai_diagnostic' => route('bancos.conciliacion.ai-diagnostics.download', ['diagnostic' => $e->diagnosticId]),
+            ]);
         } catch (\RuntimeException $e) {
             throw ValidationException::withMessages(['file' => $e->getMessage()]);
         }
         $msg = "Se importaron {$r['new']} movimientos ({$r['format']})".($r['duplicated'] ? ", {$r['duplicated']} ya estaban importados" : '').". Conciliados automáticamente: {$r['matched']}.";
 
         return back()->with('success', $msg);
+    }
+
+    public function downloadAiDiagnostic(string $diagnostic): StreamedResponse
+    {
+        abort_unless(Str::isUuid($diagnostic), 404);
+        $companyId = CurrentCompany::id();
+        abort_unless($companyId !== null && $companyId > 0, 404);
+
+        $path = "bank-statement-ai-diagnostics/{$companyId}/{$diagnostic}.json";
+        abort_unless(Storage::disk('local')->exists($path), 404);
+
+        return Storage::disk('local')->download($path, "diagnostico-extracto-ia-{$diagnostic}.json", [
+            'Content-Type' => 'application/json; charset=utf-8',
+        ]);
     }
 
     public function auto(Request $request): RedirectResponse

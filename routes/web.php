@@ -334,6 +334,8 @@ Route::middleware('auth')->group(function () {
         $c = \App\Http\Controllers\Banks\ReconciliationController::class;
         Route::get('/', [$c, 'index'])->middleware('can:bancos.ver');
         Route::post('/importar', [$c, 'import'])->middleware('can:bancos.crear');
+        Route::get('/diagnostico-ia/{diagnostic}', [$c, 'downloadAiDiagnostic'])
+            ->whereUuid('diagnostic')->middleware('can:bancos.crear')->name('bancos.conciliacion.ai-diagnostics.download');
         Route::post('/auto', [$c, 'auto'])->middleware('can:bancos.editar');
         Route::post('/cruzar', [$c, 'match'])->middleware('can:bancos.editar');
         Route::post('/descruzar', [$c, 'unmatch'])->middleware('can:bancos.editar');

@@ -5,6 +5,7 @@ namespace App\Services\Banks;
 use App\Models\BankAccount;
 use App\Models\Contact;
 use App\Services\Accounting\AccountResolver;
+use App\Services\Ai\AiClient;
 use App\Services\Documents\JournalRegistrar;
 use App\Services\Documents\Numbering;
 use Illuminate\Support\Carbon;
@@ -19,13 +20,20 @@ class BankReconciler
 
     public function __construct(
         private readonly BancolombiaStatementParser $parser,
+        private readonly BankPdfStatementConverter $pdfConverter,
         private readonly AccountResolver $accounts,
     ) {}
 
     /** @return array{statement_id:int, new:int, duplicated:int, format:string, matched:int} */
     public function import(BankAccount $bank, string $path, string $name, ?int $year = null): array
     {
-        $parsed = $this->parser->parse($path, $name, $year);
+        if (strtolower(pathinfo($name, PATHINFO_EXTENSION)) === 'pdf') {
+            $csv = $this->pdfConverter->convert($path, AiClient::forCurrentCompany(), (int) $bank->company_id, $name);
+            $parsed = $this->parser->parseText($csv, $year);
+            $parsed['format'] = 'PDF procesado con IA';
+        } else {
+            $parsed = $this->parser->parse($path, $name, $year);
+        }
         $lines = $parsed['lines'];
 
         return DB::transaction(function () use ($bank, $name, $parsed, $lines) {
