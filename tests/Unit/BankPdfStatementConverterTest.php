@@ -20,10 +20,18 @@ class BankPdfStatementConverterTest extends TestCase
         $extractor = \Mockery::mock(BankStatementPdfTextExtractor::class);
         $extractor->shouldReceive('extract')->once()->with('/tmp/statement.pdf')->andReturn('Extracto bancario de prueba');
         Http::fake(['*' => Http::response(['choices' => [['message' => ['content' => json_encode([
-            'transactions' => [[
-                'date' => '2026-03-14', 'description' => 'Pago proveedor', 'branch' => 'Bogota',
-                'reference' => 'REF-1', 'document' => '123', 'amount' => -12500.5, 'balance' => 87500.25,
-            ]],
+            'opening_balance' => 100000.75,
+            'closing_balance' => 87500.25,
+            'transactions' => [
+                [
+                    'date' => '2026-03-12', 'description' => 'Pago proveedor', 'branch' => 'Bogota',
+                    'reference' => 'REF-1', 'document' => '123', 'amount' => -5000, 'balance' => null,
+                ],
+                [
+                    'date' => '2026-03-14', 'description' => 'Pago servicio', 'branch' => 'Bogota',
+                    'reference' => 'REF-2', 'document' => '124', 'amount' => -7500.5, 'balance' => null,
+                ],
+            ],
         ])]]]])]);
         $converter = new BankPdfStatementConverter($extractor);
 
@@ -32,11 +40,16 @@ class BankPdfStatementConverterTest extends TestCase
         ]), 1, 'statement.pdf');
         $parsed = (new BancolombiaStatementParser)->parseText($statement);
 
-        $this->assertSame('2026-03-14', $parsed['lines'][0]['date']);
-        $this->assertSame(-12500.5, $parsed['lines'][0]['amount']);
+        $this->assertSame('2026-03-12', $parsed['lines'][0]['date']);
+        $this->assertSame(-5000.0, $parsed['lines'][0]['amount']);
         $this->assertSame('Pago proveedor', $parsed['lines'][0]['description']);
-        $this->assertSame(87500.25, $parsed['lines'][0]['balance']);
-        Http::assertSent(fn (Request $request) => str_contains($request['messages'][1]['content'], 'Extracto bancario de prueba'));
+        $this->assertSame(95000.75, $parsed['lines'][0]['balance']);
+        $this->assertSame(87500.25, $parsed['lines'][1]['balance']);
+        $this->assertSame(100000.75, $parsed['opening']);
+        $this->assertSame(87500.25, $parsed['closing']);
+        Http::assertSent(fn (Request $request) => str_contains($request['messages'][1]['content'], 'Extracto bancario de prueba')
+            && str_contains($request['messages'][1]['content'], '"opening_balance"')
+            && str_contains($request['messages'][1]['content'], '"closing_balance"'));
     }
 
     public function test_rejects_pdf_conversion_when_ai_is_not_enabled(): void
