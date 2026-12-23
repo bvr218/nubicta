@@ -51,7 +51,7 @@ class BancolombiaStatementParser
         [$headerIdx, $map] = $this->findHeader($rows);
         $lines = $map ? $this->withHeader(array_slice($rows, $headerIdx + 1), $map, $year) : $this->plain($rows, $year);
         if (! $lines) {
-            throw new RuntimeException('No se encontraron movimientos: revisa que sea el extracto o movimientos descargados de Bancolombia (FECHA, DESCRIPCIÓN, VALOR).');
+            throw new RuntimeException('No se encontraron movimientos: revisa que sea el extracto o movimientos descargados del banco (FECHA, DESCRIPCIÓN, VALOR).');
         }
         if ($lines[0]['date'] > end($lines)['date']) {
             $lines = array_reverse($lines);

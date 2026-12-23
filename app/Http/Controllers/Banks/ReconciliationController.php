@@ -27,6 +27,15 @@ class ReconciliationController extends Controller
         $banks = BankAccount::query()->where('active', true)->where('kind', '!=', 'caja')->with('account:id,code')->orderBy('id')->get();
         $bank = $banks->firstWhere('id', $request->integer('cuenta')) ?? $banks->first();
         $until = $request->input('corte') ?: ($bank ? (DB::table('bank_statement_lines')->where('bank_account_id', $bank->id)->max('date') ?? now()->toDateString()) : now()->toDateString());
+        $instructionSettings = $banks->isEmpty() ? collect() : DB::table('app_settings')
+            ->where('company_id', CurrentCompany::id())
+            ->whereIn('key', $banks->map(fn ($b) => "ia/bank/{$b->id}"))
+            ->pluck('value', 'key');
+        $bankInstructions = $banks->mapWithKeys(function ($b) use ($instructionSettings) {
+            $instructions = json_decode((string) $instructionSettings->get("ia/bank/{$b->id}"), true);
+
+            return [$b->id => is_string($instructions) ? $instructions : ''];
+        });
 
         $summary = $bank ? $this->reconciler->summary($bank, $until) : null;
         $monthStart = substr($until, 0, 7).'-01';
@@ -39,6 +48,7 @@ class ReconciliationController extends Controller
             'tabs' => DashboardController::tabs('bancos', 'Conciliación bancaria'),
             'banks' => $banks->map(fn ($b) => ['id' => $b->id, 'name' => $b->name, 'account' => $b->account?->code])->values(),
             'bank' => $bank?->id,
+            'bankInstructions' => $bankInstructions,
             'until' => $until,
             'summary' => $summary ? [
                 ...collect($summary)->except('bank_only', 'book_only')->all(),
@@ -64,11 +74,30 @@ class ReconciliationController extends Controller
             'bank_account_id' => ['required', 'integer', 'exists:bank_accounts,id'],
             'file' => ['required', 'file', 'max:10240', 'extensions:csv,txt,xlsx,xls,ods,prn,pdf'],
             'year' => ['nullable', 'integer', 'min:2000', 'max:2100'],
+            'additional_instructions' => ['nullable', 'string', 'max:5000'],
         ], ['file.required' => 'Selecciona el archivo del extracto', 'file.extensions' => 'El archivo debe ser PDF, Excel (xlsx/xls), CSV o TXT']);
         $bank = BankAccount::query()->findOrFail($request->integer('bank_account_id'));
         $file = $request->file('file');
+        $isPdf = strtolower($file->getClientOriginalExtension()) === 'pdf';
+        $additionalInstructions = trim((string) $request->input('additional_instructions', ''));
+        if ($isPdf) {
+            DB::table('app_settings')->updateOrInsert(
+                ['company_id' => CurrentCompany::id(), 'key' => "ia/bank/{$bank->id}"],
+                [
+                    'value' => json_encode($additionalInstructions, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]
+            );
+        }
         try {
-            $r = $this->reconciler->import($bank, $file->getRealPath(), $file->getClientOriginalName(), $request->integer('year') ?: (int) now()->year);
+            $r = $this->reconciler->import(
+                $bank,
+                $file->getRealPath(),
+                $file->getClientOriginalName(),
+                $request->integer('year') ?: (int) now()->year,
+                $isPdf ? $additionalInstructions : null,
+            );
         } catch (BankPdfAiDiagnosticException $e) {
             throw ValidationException::withMessages([
                 'file' => $e->getMessage(),

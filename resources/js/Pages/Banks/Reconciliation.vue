@@ -1,5 +1,5 @@
 <script setup>
-import { computed, reactive, ref } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { Head, router, useForm, usePage } from '@inertiajs/vue3';
 import { confirmDialog } from '../../composables/dialog';
 import PageHeader from '../../Components/PageHeader.vue';
@@ -7,13 +7,15 @@ import AccountPicker from '../../Components/AccountPicker.vue';
 
 /* Conciliacion bancaria con extracto Bancolombia: importar, cruzar automatico/manual y contabilizar partidas del banco. */
 const props = defineProps({
-    tabs: Array, banks: Array, bank: Number, until: String, summary: Object, matched: Array, statements: Array, concepts: Array,
+    tabs: Array, banks: Array, bank: Number, bankInstructions: Object, until: String, summary: Object, matched: Array, statements: Array, concepts: Array,
 });
 const page = usePage();
 const errors = computed(() => page.props.errors ?? {});
 const money = (v) => (v === null || v === undefined ? '—' : Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const filters = reactive({ cuenta: props.bank, corte: props.until });
-const upload = useForm({ bank_account_id: props.bank, file: null, year: Number((props.until ?? '').slice(0, 4)) || new Date().getFullYear() });
+const upload = useForm({ bank_account_id: props.bank, file: null, year: Number((props.until ?? '').slice(0, 4)) || new Date().getFullYear(), additional_instructions: '' });
+const pdfInstructionsOpen = ref(false);
+const additionalInstructions = ref('');
 const picked = reactive({ bank: null, book: null });
 const concept = reactive(Object.fromEntries((props.summary?.bank_only ?? []).map((l) => [l.id, l.suggest])));
 const accountFor = reactive({});
@@ -33,8 +35,27 @@ const auto = () => router.post('/bancos/conciliacion/auto', { bank_account_id: p
 const match = () => router.post('/bancos/conciliacion/cruzar', { line_id: picked.bank, ledger_line_id: picked.book }, opts);
 const unmatch = (id) => router.post('/bancos/conciliacion/descruzar', { line_id: id }, opts);
 const post = (l) => router.post('/bancos/conciliacion/contabilizar', { line_id: l.id, concept: concept[l.id], account_id: accountFor[l.id] ?? null }, opts);
-const removeStatement = async (st) => (await confirmDialog(`¿Eliminar la importación ${st.file_name}?`)) && router.delete(`/bancos/conciliacion/extracto/${st.id}`, opts);
-const submitUpload = () => upload.post('/bancos/conciliacion/importar', { forceFormData: true, preserveScroll: true, onSuccess: () => upload.reset('file') });
+const removeStatement = async (st) => (await confirmDialog(`¿Eliminar la importación ${st.file_name}?`)) && router.delete(`/bancos/conciliacion/extracto/${st.id}`, { ...opts, onSuccess: consult });
+const isPdfUpload = computed(() => /\.pdf$/i.test(upload.file?.name ?? ''));
+watch(() => props.bank, (bank) => { upload.bank_account_id = bank; });
+const sendUpload = () => {
+    upload.bank_account_id = filters.cuenta;
+    upload.additional_instructions = additionalInstructions.value;
+    upload.post('/bancos/conciliacion/importar', {
+        forceFormData: true,
+        preserveScroll: true,
+        onSuccess: () => {
+            pdfInstructionsOpen.value = false;
+            upload.reset('file', 'additional_instructions');
+            consult();
+        },
+    });
+};
+const submitUpload = () => {
+    if (!isPdfUpload.value) return sendUpload();
+    additionalInstructions.value = props.bankInstructions?.[filters.cuenta] ?? '';
+    pdfInstructionsOpen.value = true;
+};
 </script>
 
 <template>
@@ -68,6 +89,27 @@ const submitUpload = () => upload.post('/bancos/conciliacion/importar', { forceF
     </section>
 
     <div v-if="errors.line" class="mt-[14px] rounded-[2px] border border-[#e57373] bg-[#fdecea] px-4 py-2 text-[12px] text-[#c62828]">{{ errors.line }}</div>
+
+    <div v-if="pdfInstructionsOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4" @click.self="!upload.processing && (pdfInstructionsOpen = false)">
+        <section class="s-card w-full max-w-[560px] p-5" role="dialog" aria-modal="true" aria-labelledby="pdf-instructions-title">
+            <h2 id="pdf-instructions-title" class="text-[18px] font-semibold text-ink">Instrucciones adicionales para este banco</h2>
+            <p class="mt-2 text-[13px] text-muted">Estas instrucciones se guardarán para la cuenta seleccionada y se usarán en futuras importaciones PDF.</p>
+            <label class="mt-4 flex flex-col gap-2 text-[13px] text-ink">
+                Instrucciones para extraer movimientos
+                <textarea v-model="additionalInstructions" rows="5" maxlength="5000" class="s-input h-auto w-full py-[8px]" placeholder="Ej.: incluye también los movimientos de la sección de transferencias programadas…" />
+            </label>
+            <p v-if="upload.errors.file || errors.file" class="mt-2 text-[12px] text-[#c62828]">
+                {{ upload.errors.file || errors.file }}
+                <a v-if="upload.errors.ai_diagnostic || errors.ai_diagnostic" :href="upload.errors.ai_diagnostic || errors.ai_diagnostic" class="ml-1 underline">ver más detalles</a>
+            </p>
+            <div class="mt-5 flex justify-end gap-3">
+                <button type="button" class="s-btn s-btn-outline" :disabled="upload.processing" @click="pdfInstructionsOpen = false">Cancelar</button>
+                <button type="button" class="s-btn s-btn-primary" :disabled="upload.processing" @click="sendUpload">
+                    {{ upload.processing ? 'Importando…' : 'Importar PDF' }}
+                </button>
+            </div>
+        </section>
+    </div>
 
     <section v-if="s" class="s-card mt-[14px] p-4 text-[12.5px]">
         <h3 class="mb-2 text-[13px] font-bold">Resumen al {{ until }}<span v-if="s.from" class="font-normal text-muted"> · extractos desde {{ s.from }}</span></h3>

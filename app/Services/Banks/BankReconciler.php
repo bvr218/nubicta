@@ -25,10 +25,10 @@ class BankReconciler
     ) {}
 
     /** @return array{statement_id:int, new:int, duplicated:int, format:string, matched:int} */
-    public function import(BankAccount $bank, string $path, string $name, ?int $year = null): array
+    public function import(BankAccount $bank, string $path, string $name, ?int $year = null, ?string $additionalInstructions = null): array
     {
         if (strtolower(pathinfo($name, PATHINFO_EXTENSION)) === 'pdf') {
-            $csv = $this->pdfConverter->convert($path, AiClient::forCurrentCompany(), (int) $bank->company_id, $name);
+            $csv = $this->pdfConverter->convert($path, AiClient::forCurrentCompany(), (int) $bank->company_id, $name, $additionalInstructions);
             $parsed = $this->parser->parseText($csv, $year);
             $parsed['format'] = 'PDF procesado con IA';
         } else {
