@@ -76,9 +76,13 @@ Reglas:
 Particularidades de Bancos:
 - Davivienda:
     El valor del movimiento tiene el signo + o - al lado derecho
-    ej.
-    valor recibido $ 110,000.00-
-    valor a registrar -110000.00
+        ej.
+        valor recibido $ 110,000.00-
+        valor a registrar -110000.00
+    La fecha esta en formato DDMM
+        ej.
+        Valor recibido 0611
+        Valor a registrar 2026-11-06
 - NU Bank
     Incluye tambien como movimiento, la linea indicada en "Rendimiento total de tu cuenta" registrala en el ultimo dia del mes del extracto.
 
