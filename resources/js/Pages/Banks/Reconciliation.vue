@@ -13,9 +13,11 @@ const page = usePage();
 const errors = computed(() => page.props.errors ?? {});
 const money = (v) => (v === null || v === undefined ? '—' : Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const filters = reactive({ cuenta: props.bank, corte: props.until });
-const upload = useForm({ bank_account_id: props.bank, file: null, year: Number((props.until ?? '').slice(0, 4)) || new Date().getFullYear(), additional_instructions: '' });
+const upload = useForm({ bank_account_id: props.bank, file: null, file_name: '', source_size: null, pages: [], year: Number((props.until ?? '').slice(0, 4)) || new Date().getFullYear(), additional_instructions: '' });
 const pdfInstructionsOpen = ref(false);
 const additionalInstructions = ref('');
+const renderingPdf = ref(false);
+const pdfRenderError = ref('');
 const picked = reactive({ bank: null, book: null });
 const concept = reactive(Object.fromEntries((props.summary?.bank_only ?? []).map((l) => [l.id, l.suggest])));
 const accountFor = reactive({});
@@ -36,17 +38,49 @@ const match = () => router.post('/bancos/conciliacion/cruzar', { line_id: picked
 const unmatch = (id) => router.post('/bancos/conciliacion/descruzar', { line_id: id }, opts);
 const post = (l) => router.post('/bancos/conciliacion/contabilizar', { line_id: l.id, concept: concept[l.id], account_id: accountFor[l.id] ?? null }, opts);
 const removeStatement = async (st) => (await confirmDialog(`¿Eliminar la importación ${st.file_name}?`)) && router.delete(`/bancos/conciliacion/extracto/${st.id}`, { ...opts, onSuccess: consult });
-const isPdfUpload = computed(() => /\.pdf$/i.test(upload.file?.name ?? ''));
+const isPdfUpload = computed(() => /\.pdf$/i.test(upload.file?.name ?? upload.file_name ?? ''));
+const fileError = computed(() => upload.errors.file || upload.errors.pages || Object.entries(upload.errors).find(([key]) => key.startsWith('pages.'))?.[1] || errors.value.file);
+const diagnosticUrl = computed(() => upload.errors.ai_diagnostic || errors.value.ai_diagnostic);
 watch(() => props.bank, (bank) => { upload.bank_account_id = bank; });
-const sendUpload = () => {
+const onFileChange = (event) => {
+    upload.file = event.target.files?.[0] ?? null;
+    upload.file_name = '';
+    upload.source_size = null;
+    upload.pages = [];
+    pdfRenderError.value = '';
+    upload.clearErrors('file', 'pages', 'pages.0', 'ai_diagnostic');
+};
+const sendUpload = async () => {
+    if (upload.processing || renderingPdf.value) return;
     upload.bank_account_id = filters.cuenta;
     upload.additional_instructions = additionalInstructions.value;
+    if (isPdfUpload.value && upload.pages.length === 0) {
+        const sourceFile = upload.file;
+        if (!sourceFile) {
+            pdfRenderError.value = 'Selecciona nuevamente el archivo PDF para prepararlo.';
+            return;
+        }
+        renderingPdf.value = true;
+        pdfRenderError.value = '';
+        try {
+            const { renderPdfPages } = await import('./renderPdfPages');
+            upload.pages = await renderPdfPages(sourceFile);
+            upload.file_name = sourceFile.name;
+            upload.source_size = sourceFile.size;
+        } catch (error) {
+            pdfRenderError.value = error instanceof Error ? error.message : 'No fue posible preparar el PDF.';
+            return;
+        } finally {
+            renderingPdf.value = false;
+        }
+    }
     upload.post('/bancos/conciliacion/importar', {
         forceFormData: true,
         preserveScroll: true,
         onSuccess: () => {
             pdfInstructionsOpen.value = false;
-            upload.reset('file', 'additional_instructions');
+            upload.reset('file', 'file_name', 'source_size', 'pages', 'additional_instructions');
+            pdfRenderError.value = '';
             consult();
         },
     });
@@ -76,36 +110,44 @@ const submitUpload = () => {
 
     <section class="s-card mt-[14px] p-4 text-[12px]">
         <h3 class="text-[13px] font-bold">Importar extracto</h3>
-        <p class="mt-1 text-muted">Descarga los movimientos de tu banco en Excel, CSV o TXT. Se reconocen las columnas FECHA, DESCRIPCIÓN, SUCURSAL/CANAL, REFERENCIA, DCTO., VALOR (o DÉBITO y CRÉDITO) y SALDO, y también el archivo plano sin encabezado. Los PDF se convierten con IA; los movimientos ya importados no se duplican.</p>
+        <p class="mt-1 text-muted">Descarga los movimientos de tu banco en Excel, CSV o TXT. Se reconocen las columnas FECHA, DESCRIPCIÓN, SUCURSAL/CANAL, REFERENCIA, DCTO., VALOR (o DÉBITO y CRÉDITO) y SALDO, y también el archivo plano sin encabezado. Los PDF se renderizan en el navegador y sus páginas se analizan con IA; los movimientos ya importados no se duplican.</p>
         <form class="mt-3 flex flex-wrap items-end gap-3" @submit.prevent="submitUpload">
-            <input type="file" accept=".xlsx,.xls,.csv,.txt,.ods,.prn,.pdf,application/pdf" class="text-[12px]" @change="upload.file = $event.target.files[0]" />
+            <input type="file" accept=".xlsx,.xls,.csv,.txt,.ods,.prn,.pdf,application/pdf" class="text-[12px]" @change="onFileChange" />
             <label class="flex flex-col gap-1">Año (si el extracto trae fechas dd/mm) <input v-model="upload.year" type="number" class="s-input h-[32px] w-[110px]" /></label>
-            <button type="submit" class="s-btn s-btn-primary" :disabled="upload.processing || !upload.file"><Icon icon="file-import" /> Importar</button>
-            <span v-if="upload.errors.file || errors.file" class="text-[#c62828]">
-                {{ upload.errors.file || errors.file }}
-                <a v-if="upload.errors.ai_diagnostic || errors.ai_diagnostic" :href="upload.errors.ai_diagnostic || errors.ai_diagnostic" class="ml-1 underline">ver más detalles</a>
+            <button type="submit" class="s-btn s-btn-primary" :disabled="upload.processing || renderingPdf || !upload.file"><Icon icon="file-import" /> Importar</button>
+            <span v-if="fileError" class="text-[#c62828]">
+                {{ fileError }}
+                <a v-if="diagnosticUrl" :href="diagnosticUrl" class="ml-1 underline">ver más detalles</a>
             </span>
         </form>
     </section>
 
     <div v-if="errors.line" class="mt-[14px] rounded-[2px] border border-[#e57373] bg-[#fdecea] px-4 py-2 text-[12px] text-[#c62828]">{{ errors.line }}</div>
 
-    <div v-if="pdfInstructionsOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4" @click.self="!upload.processing && (pdfInstructionsOpen = false)">
+    <div v-if="pdfInstructionsOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4" @click.self="!upload.processing && !renderingPdf && (pdfInstructionsOpen = false)">
         <section class="s-card w-full max-w-[560px] p-5" role="dialog" aria-modal="true" aria-labelledby="pdf-instructions-title">
-            <h2 id="pdf-instructions-title" class="text-[18px] font-semibold text-ink">Instrucciones adicionales para este banco</h2>
-            <p class="mt-2 text-[13px] text-muted">Estas instrucciones se guardarán para la cuenta seleccionada y se usarán en futuras importaciones PDF.</p>
+            <h2 id="pdf-instructions-title" class="text-[18px] font-semibold text-ink">Instrucciones IA adicionales para este banco</h2>
+            <p class="mt-2 text-[13px] text-muted">Si al importar los movimientos quedan diferencias, toma mal los saldos, signos etc, indicale a la IA como interpretar este extracto. <br>Estas instrucciones se guardarán para la cuenta seleccionada y se usarán en futuras importaciones con IA de PDF.</p>
             <label class="mt-4 flex flex-col gap-2 text-[13px] text-ink">
                 Instrucciones para extraer movimientos
-                <textarea v-model="additionalInstructions" rows="5" maxlength="5000" class="s-input h-auto w-full py-[8px]" placeholder="Ej.: incluye también los movimientos de la sección de transferencias programadas…" />
+                <textarea v-model="additionalInstructions" rows="5" maxlength="5000" class="s-input h-auto w-full py-[8px]" :disabled="upload.processing || renderingPdf" placeholder="Ej.: Davivienda:&#10Este extracto puede contener datos de la cuenta corriente y cuenta de ahorros, extrae unicamente lo relacionado con la cuenta de ahorros.&#10&#10El valor del movimiento tiene el signo + o - al lado derecho&#10ej.&#10valor recibido $ 110,000.00-&#10valor a registrar -110000.00" />
             </label>
-            <p v-if="upload.errors.file || errors.file" class="mt-2 text-[12px] text-[#c62828]">
-                {{ upload.errors.file || errors.file }}
-                <a v-if="upload.errors.ai_diagnostic || errors.ai_diagnostic" :href="upload.errors.ai_diagnostic || errors.ai_diagnostic" class="ml-1 underline">ver más detalles</a>
+            <div v-if="renderingPdf || upload.processing" class="mt-4 flex items-center gap-3 rounded border border-line bg-slate-50 px-3 py-3 text-[13px] text-ink" role="status" aria-live="polite">
+                <Icon icon="spinner" class="shrink-0 text-primary animate-spin" />
+                <span>
+                    {{ renderingPdf ? 'Preparando las páginas del PDF…' : 'Enviando las páginas a la IA y esperando la extracción. El tiempo depende de la cantidad de páginas.' }}
+                </span>
+            </div>
+            <p v-if="pdfRenderError || fileError" class="mt-2 text-[12px] text-[#c62828]" role="alert">
+                {{ pdfRenderError || fileError }}
+                <a v-if="diagnosticUrl" :href="diagnosticUrl" class="ml-1 underline">ver más detalles</a>
             </p>
             <div class="mt-5 flex justify-end gap-3">
-                <button type="button" class="s-btn s-btn-outline" :disabled="upload.processing" @click="pdfInstructionsOpen = false">Cancelar</button>
-                <button type="button" class="s-btn s-btn-primary" :disabled="upload.processing" @click="sendUpload">
-                    {{ upload.processing ? 'Importando…' : 'Importar PDF' }}
+                <button type="button" class="s-btn s-btn-outline" :disabled="upload.processing || renderingPdf" @click="pdfInstructionsOpen = false">Cancelar</button>
+                <button type="button" class="s-btn s-btn-primary" :disabled="upload.processing || renderingPdf" @click="sendUpload">
+                    <Icon v-if="renderingPdf || upload.processing" icon="spinner" class="animate-spin" />
+                    <Icon v-else icon="file-import" />
+                    {{ renderingPdf ? 'Preparando páginas…' : upload.processing ? 'Importando…' : 'Importar PDF' }}
                 </button>
             </div>
         </section>
@@ -209,7 +251,7 @@ const submitUpload = () => {
                 <thead><tr><th>Archivo</th><th>Formato</th><th>Periodo</th><th class="text-right">Movimientos</th><th class="text-right">Saldo inicial</th><th class="text-right">Saldo final</th><th></th></tr></thead>
                 <tbody>
                     <tr v-for="st in statements" :key="st.id">
-                        <td>{{ st.file_name }}</td><td>{{ st.format }}</td><td class="whitespace-nowrap">{{ st.period_from }} a {{ st.period_to }}</td>
+                        <td>{{ st.file_name }}</td><td>{{ st.format }}<a v-if="st.ai_diagnostic_url" :href="st.ai_diagnostic_url" class="ml-2 underline">Descargar archivo JSON</a><a v-if="st.ai_transactions_excel_url" :href="st.ai_transactions_excel_url" class="ml-2 underline">Descargar Excel</a></td><td class="whitespace-nowrap">{{ st.period_from }} a {{ st.period_to }}</td>
                         <td class="text-right">{{ st.lines_count }}</td><td class="text-right">{{ money(st.opening_balance) }}</td><td class="text-right">{{ money(st.closing_balance) }}</td>
                         <td><button type="button" class="s-btn-link text-[11px] text-[#c62828]" @click="removeStatement(st)"><Icon icon="trash" /> Eliminar</button></td>
                     </tr>

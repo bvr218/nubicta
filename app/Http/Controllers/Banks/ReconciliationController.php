@@ -4,8 +4,10 @@ namespace App\Http\Controllers\Banks;
 
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\DashboardController;
+use App\Exports\ArrayExport;
 use App\Models\BankAccount;
 use App\Services\Banks\BankPdfAiDiagnosticException;
+use App\Services\Banks\BankPdfStatementConverter;
 use App\Services\Banks\BankReconciler;
 use App\Support\CurrentCompany;
 use Illuminate\Http\RedirectResponse;
@@ -63,22 +65,59 @@ class ReconciliationController extends Controller
             ] : null,
             'matched' => $matched->map(fn ($m) => [...(array) $m, 'amount' => (float) $m->amount])->values(),
             'statements' => $bank ? DB::table('bank_statements')->where('bank_account_id', $bank->id)->orderByDesc('id')->limit(12)
-                ->get(['id', 'file_name', 'format', 'period_from', 'period_to', 'lines_count', 'opening_balance', 'closing_balance', 'created_at']) : [],
+                ->get(['id', 'file_name', 'format', 'period_from', 'period_to', 'lines_count', 'opening_balance', 'closing_balance', 'ai_diagnostic_id', 'created_at'])
+                ->map(fn ($statement) => [
+                    ... (array) $statement,
+                    'ai_diagnostic_url' => $statement->ai_diagnostic_id
+                        ? route('bancos.conciliacion.ai-diagnostics.download', ['diagnostic' => $statement->ai_diagnostic_id])
+                        : null,
+                    'ai_transactions_excel_url' => $statement->ai_diagnostic_id
+                        ? route('bancos.conciliacion.ai-transactions-excel.download', ['diagnostic' => $statement->ai_diagnostic_id])
+                        : null,
+                ]) : [],
             'concepts' => collect(config('accounting.bank_concepts'))->map(fn ($c, $k) => ['key' => $k, 'label' => $c['label'], 'account' => $c['account']])->values(),
         ]);
     }
 
     public function import(Request $request): RedirectResponse
     {
+        $isPdf = strtolower(pathinfo((string) $request->input('file_name'), PATHINFO_EXTENSION)) === 'pdf';
         $request->validate([
             'bank_account_id' => ['required', 'integer', 'exists:bank_accounts,id'],
-            'file' => ['required', 'file', 'max:10240', 'extensions:csv,txt,xlsx,xls,ods,prn,pdf'],
+            'file' => $isPdf ? ['required', 'file', 'max:10240', 'extensions:pdf'] : ['required', 'file', 'max:10240', 'extensions:csv,txt,xlsx,xls,ods,prn'],
+            'file_name' => $isPdf ? ['required', 'string', 'max:250', 'regex:/\.pdf$/i'] : ['prohibited'],
+            'source_size' => $isPdf ? ['required', 'integer', 'min:1', 'max:'.(10 * 1024 * 1024)] : ['prohibited'],
+            'pages' => $isPdf ? ['required', 'array', 'min:1', 'max:'.BankPdfStatementConverter::MAX_PAGES] : ['prohibited'],
+            'pages.*' => $isPdf ? ['file', 'mimetypes:image/jpeg', 'max:'.(int) (BankPdfStatementConverter::MAX_PAGE_IMAGE_BYTES / 1024)] : ['prohibited'],
             'year' => ['nullable', 'integer', 'min:2000', 'max:2100'],
             'additional_instructions' => ['nullable', 'string', 'max:5000'],
-        ], ['file.required' => 'Selecciona el archivo del extracto', 'file.extensions' => 'El archivo debe ser PDF, Excel (xlsx/xls), CSV o TXT']);
-        $bank = BankAccount::query()->findOrFail($request->integer('bank_account_id'));
+        ], [
+            'file.required' => 'Selecciona el archivo del extracto',
+            'file.extensions' => 'El archivo debe ser PDF, Excel (xlsx/xls), CSV o TXT',
+            'file_name.required' => 'No se recibió el nombre del archivo PDF.',
+            'source_size.max' => 'El PDF supera el límite de 10 MB.',
+            'pages.max' => 'El PDF supera el máximo de páginas permitido.',
+            'pages.*.mimetypes' => 'Las páginas del PDF deben enviarse como imágenes JPEG.',
+        ]);
         $file = $request->file('file');
-        $isPdf = strtolower($file->getClientOriginalExtension()) === 'pdf';
+        $pageUploads = $isPdf ? $request->file('pages', []) : [];
+        if ($isPdf && array_sum(array_map(static fn ($page) => (int) $page->getSize(), $pageUploads)) > BankPdfStatementConverter::MAX_TOTAL_IMAGE_BYTES) {
+            throw ValidationException::withMessages(['file' => 'Las páginas renderizadas superan el límite combinado de 15 MB.']);
+        }
+        $bank = BankAccount::query()->findOrFail($request->integer('bank_account_id'));
+        $fileName = $isPdf ? basename((string) $request->input('file_name')) : $file->getClientOriginalName();
+        $path = $file->getRealPath();
+        if (! is_string($path)) {
+            throw ValidationException::withMessages(['file' => 'No fue posible leer el archivo del extracto.']);
+        }
+        $pageImages = array_map(static function ($page) {
+            $path = $page->getRealPath();
+            if (! is_string($path)) {
+                throw ValidationException::withMessages(['file' => 'No fue posible leer una página renderizada del PDF.']);
+            }
+
+            return ['path' => $path, 'mime' => $page->getMimeType(), 'name' => $page->getClientOriginalName()];
+        }, $pageUploads);
         $additionalInstructions = trim((string) $request->input('additional_instructions', ''));
         if ($isPdf) {
             DB::table('app_settings')->updateOrInsert(
@@ -93,10 +132,11 @@ class ReconciliationController extends Controller
         try {
             $r = $this->reconciler->import(
                 $bank,
-                $file->getRealPath(),
-                $file->getClientOriginalName(),
+                $path,
+                $fileName,
                 $request->integer('year') ?: (int) now()->year,
                 $isPdf ? $additionalInstructions : null,
+                $pageImages,
             );
         } catch (BankPdfAiDiagnosticException $e) {
             throw ValidationException::withMessages([
@@ -119,10 +159,72 @@ class ReconciliationController extends Controller
 
         $path = "bank-statement-ai-diagnostics/{$companyId}/{$diagnostic}.json";
         abort_unless(Storage::disk('local')->exists($path), 404);
+        $json = json_decode(Storage::disk('local')->get($path), true);
+        $prefix = $this->diagnosticSourceFilePrefix(is_array($json) ? $json : []);
 
-        return Storage::disk('local')->download($path, "diagnostico-extracto-ia-{$diagnostic}.json", [
+        return Storage::disk('local')->download($path, "{$prefix}_diagnostico-extracto-ia-{$diagnostic}.json", [
             'Content-Type' => 'application/json; charset=utf-8',
         ]);
+    }
+
+    public function downloadAiDiagnosticImage(string $diagnostic, int $page): StreamedResponse
+    {
+        abort_unless(Str::isUuid($diagnostic), 404);
+        abort_unless($page >= 1 && $page <= BankPdfStatementConverter::MAX_PAGES, 404);
+        $companyId = CurrentCompany::id();
+        abort_unless($companyId !== null && $companyId > 0, 404);
+
+        $basePath = "bank-statement-ai-diagnostics/{$companyId}/{$diagnostic}";
+        abort_unless(Storage::disk('local')->exists("{$basePath}.json"), 404);
+        $imagePath = "{$basePath}/page-{$page}.jpg";
+        abort_unless(Storage::disk('local')->exists($imagePath), 404);
+
+        return Storage::disk('local')->download($imagePath, "diagnostico-extracto-ia-{$diagnostic}-pagina-{$page}.jpg", [
+            'Content-Type' => 'image/jpeg',
+        ]);
+    }
+
+    public function downloadAiTransactionsExcel(string $diagnostic)
+    {
+        abort_unless(Str::isUuid($diagnostic), 404);
+        $companyId = CurrentCompany::id();
+        abort_unless($companyId !== null && $companyId > 0, 404);
+
+        $path = "bank-statement-ai-diagnostics/{$companyId}/{$diagnostic}.json";
+        abort_unless(Storage::disk('local')->exists($path), 404);
+
+        $json = json_decode(Storage::disk('local')->get($path), true);
+        $tsv = is_array($json) ? ($json['converted_tsv'] ?? null) : null;
+        abort_unless(is_string($tsv) && $tsv !== '', 404);
+        $prefix = $this->diagnosticSourceFilePrefix(is_array($json) ? $json : []);
+
+        $lines = app(\App\Services\Banks\BancolombiaStatementParser::class)->parseText($tsv)['lines'];
+        $rows = array_map(fn ($line) => [
+            $line['date'],
+            $line['description'],
+            $line['branch'],
+            $line['reference'],
+            $line['document'],
+            $line['amount'],
+            $line['balance'],
+        ], $lines);
+
+        return ArrayExport::download(
+            "{$prefix}_movimientos-extracto-ia-{$diagnostic}.xlsx",
+            ['FECHA', 'DESCRIPCION', 'SUCURSAL', 'REFERENCIA', 'DCTO.', 'VALOR', 'SALDO'],
+            $rows,
+            'Movimientos extracto',
+            ['date', 'text', 'text', 'text', 'text', 'money', 'money'],
+        );
+    }
+
+    private function diagnosticSourceFilePrefix(array $diagnostic): string
+    {
+        $sourceFile = $diagnostic['source_file'] ?? null;
+        $fileName = is_string($sourceFile) ? pathinfo(basename($sourceFile), PATHINFO_FILENAME) : '';
+        $prefix = Str::slug($fileName);
+
+        return mb_substr($prefix !== '' ? $prefix : 'extracto', 0, 120);
     }
 
     public function auto(Request $request): RedirectResponse

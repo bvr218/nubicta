@@ -336,6 +336,10 @@ Route::middleware('auth')->group(function () {
         Route::post('/importar', [$c, 'import'])->middleware('can:bancos.crear');
         Route::get('/diagnostico-ia/{diagnostic}', [$c, 'downloadAiDiagnostic'])
             ->whereUuid('diagnostic')->middleware('can:bancos.crear')->name('bancos.conciliacion.ai-diagnostics.download');
+        Route::get('/diagnostico-ia/{diagnostic}/pagina/{page}', [$c, 'downloadAiDiagnosticImage'])
+            ->whereUuid('diagnostic')->whereNumber('page')->middleware('can:bancos.crear')->name('bancos.conciliacion.ai-diagnostics.images.download');
+        Route::get('/diagnostico-ia/{diagnostic}/excel', [$c, 'downloadAiTransactionsExcel'])
+            ->whereUuid('diagnostic')->middleware('can:bancos.crear')->name('bancos.conciliacion.ai-transactions-excel.download');
         Route::post('/auto', [$c, 'auto'])->middleware('can:bancos.editar');
         Route::post('/cruzar', [$c, 'match'])->middleware('can:bancos.editar');
         Route::post('/descruzar', [$c, 'unmatch'])->middleware('can:bancos.editar');
