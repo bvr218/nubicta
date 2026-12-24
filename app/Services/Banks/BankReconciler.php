@@ -5,6 +5,7 @@ namespace App\Services\Banks;
 use App\Models\BankAccount;
 use App\Models\Contact;
 use App\Services\Accounting\AccountResolver;
+use App\Services\Ai\AiClient;
 use App\Services\Documents\JournalRegistrar;
 use App\Services\Documents\Numbering;
 use Illuminate\Support\Carbon;
@@ -19,20 +20,39 @@ class BankReconciler
 
     public function __construct(
         private readonly BancolombiaStatementParser $parser,
+        private readonly BankPdfStatementConverter $pdfConverter,
         private readonly AccountResolver $accounts,
     ) {}
 
-    /** @return array{statement_id:int, new:int, duplicated:int, format:string, matched:int} */
-    public function import(BankAccount $bank, string $path, string $name, ?int $year = null): array
+    /**
+     * @param list<array{path:string, mime:string, name:string}> $pdfPages
+     * @return array{statement_id:int, new:int, duplicated:int, format:string, matched:int}
+     */
+    public function import(BankAccount $bank, ?string $path, string $name, ?int $year = null, ?string $additionalInstructions = null, array $pdfPages = []): array
     {
-        $parsed = $this->parser->parse($path, $name, $year);
+        $diagnosticId = null;
+        if (strtolower(pathinfo($name, PATHINFO_EXTENSION)) === 'pdf') {
+            if ($path === null) {
+                throw new RuntimeException('No se recibió el archivo PDF original para extraer su texto.');
+            }
+            $conversion = $this->pdfConverter->convert($path, $pdfPages, AiClient::forCurrentCompany(), (int) $bank->company_id, $name, $additionalInstructions);
+            $diagnosticId = $conversion['diagnostic_id'];
+            $parsed = $this->parser->parseText($conversion['tsv'], $year);
+            $parsed['format'] = 'PDF procesado con IA';
+        } else {
+            if ($path === null) {
+                throw new RuntimeException('No se recibió el archivo del extracto.');
+            }
+            $parsed = $this->parser->parse($path, $name, $year);
+        }
         $lines = $parsed['lines'];
 
-        return DB::transaction(function () use ($bank, $name, $parsed, $lines) {
+        return DB::transaction(function () use ($bank, $name, $parsed, $lines, $diagnosticId) {
             $statementId = DB::table('bank_statements')->insertGetId([
                 'company_id' => $bank->company_id, 'bank_account_id' => $bank->id, 'file_name' => mb_substr($name, 0, 250), 'format' => $parsed['format'],
                 'period_from' => $lines[0]['date'], 'period_to' => end($lines)['date'],
                 'opening_balance' => $parsed['opening'], 'closing_balance' => $parsed['closing'], 'lines_count' => count($lines),
+                'ai_diagnostic_id' => $diagnosticId,
                 'created_by' => Auth::id(), 'created_at' => now(), 'updated_at' => now(),
             ]);
             $seen = [];
@@ -48,12 +68,12 @@ class BankReconciler
                 ]);
             }
             DB::table('bank_statements')->where('id', $statementId)->update(['lines_count' => $new]);
-            if (! $new) {
+            if (! $new && $diagnosticId === null) {
                 DB::table('bank_statements')->where('id', $statementId)->delete();
             }
             $matched = $this->autoMatch($bank, $lines[0]['date'], end($lines)['date']);
 
-            return ['statement_id' => $new ? $statementId : 0, 'new' => $new, 'duplicated' => count($lines) - $new, 'format' => $parsed['format'], 'matched' => $matched];
+            return ['statement_id' => $statementId, 'new' => $new, 'duplicated' => count($lines) - $new, 'format' => $parsed['format'], 'matched' => $matched];
         });
     }
 
