@@ -4,6 +4,7 @@ namespace App\Services\Documents;
 
 use App\Models\InventoryMovement;
 use App\Models\JournalEntry;
+use App\Models\PaymentMethod;
 use App\Models\PurchaseDocument;
 use App\Models\Receipt;
 use App\Models\SalesDocument;
@@ -135,7 +136,10 @@ class DocumentLocator
         $fk = $sales ? 'sales_document_item_id' : 'purchase_document_item_id';
         $items = $doc->items()->orderBy('position')->get();
         $taxes = DB::table($taxTable)->whereIn($fk, $items->pluck('id'))->get()->groupBy($fk);
-        $payments = DB::table($sales ? 'sales_document_payments' : 'purchase_document_payments')->where($sales ? 'sales_document_id' : 'purchase_document_id', $doc->id)->get();
+        $payments = DB::table(($sales ? 'sales_document_payments' : 'purchase_document_payments').' as p')
+            ->leftJoin('payment_methods as m', 'm.id', '=', 'p.payment_method_id')
+            ->where('p.'.($sales ? 'sales_document_id' : 'purchase_document_id'), $doc->id)
+            ->get(['p.name', 'p.value', 'p.due_date', 'm.means_code']);
         $units = DB::table('products')->whereIn('id', $items->pluck('product_id')->filter())->pluck('unit_label', 'id');
         $warehouses = DB::table('warehouses')->whereIn('id', $items->pluck('warehouse_id')->filter())->pluck('name', 'id');
         $lineTaxes = $taxes->flatten(1)->filter(fn ($t) => ! in_array($t->type ?? null, Tax::WITHHOLDINGS, true));
@@ -167,8 +171,8 @@ class DocumentLocator
             'tax_summary' => $lineTaxes->groupBy(fn ($t) => (string) (float) $t->percentage)->map(fn ($g, $rate) => [
                 'rate' => (float) $rate, 'base' => (float) $g->sum(fn ($t) => $bases[$t->$fk]->subtotal ?? 0), 'value' => (float) $g->sum('value'),
             ])->sortByDesc('rate')->values(),
-            // Se imprime "Efectivo" en todas las formas de pago y agrega el vencimiento en las de crédito.
-            'payments' => $payments->map(fn ($p) => ['name' => $p->name, 'value' => (float) $p->value, 'due_date' => $p->due_date, 'form' => ($sales && $doc->payment_form === 'contado') ? 'Contado' : 'Efectivo']),
+            'payments' => $payments->map(fn ($p) => ['name' => $p->name, 'value' => (float) $p->value, 'due_date' => $p->due_date,
+                'form' => filled($p->means_code) ? $p->means_code.'-'.(PaymentMethod::MEANS[$p->means_code] ?? $p->means_code) : (($sales && $doc->payment_form === 'contado') ? 'Contado' : 'Efectivo')]),
             'number_label' => $sales && $doc->prefix ? "{$doc->prefix} {$doc->number}" : null,
             'created' => ['by' => $doc->created_by ? DB::table('users')->where('id', $doc->created_by)->value('name')
                     : ($sales && in_array($doc->type, ['CT', 'RM'], true) && $doc->seller_id ? DB::table('sellers')->where('id', $doc->seller_id)->value('name') : null),
