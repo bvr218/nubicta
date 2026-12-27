@@ -235,7 +235,7 @@ const submitUpload = () => {
             <div class="flex flex-wrap items-center justify-between gap-2 px-4 pt-3">
                 <h3 class="text-[13px] font-bold">En el extracto y no en libros ({{ bankOnly.length }})</h3>
                 <div class="flex flex-wrap items-center justify-end gap-2">
-                    <span v-if="selectedBank.length && selectedBook.length" class="text-[11px]" :class="matchDifference === 0 ? 'text-[#2e7d32]' : 'text-[#c62828]'" role="status">
+                    <span v-if="selectedBank.length || selectedBook.length" class="text-[11px]" :class="matchDifference === 0 ? 'text-[#2e7d32]' : 'text-[#c62828]'" role="status">
                         Diferencia: {{ money(matchDifference) }}
                     </span>
                     <button type="button" class="s-btn s-btn-primary h-[28px]" :disabled="!canMatch || busy" @click="match"><Icon icon="link" /> Cruzar seleccionados ({{ picked.bank.length }} + {{ picked.book.length }})</button>
