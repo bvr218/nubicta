@@ -49,16 +49,17 @@ class ReconciliationController extends Controller
             $matchedIds = DB::table('bank_statement_lines as s')
                 ->where('s.bank_account_id', $bank->id)->whereBetween('s.date', [$monthStart, $until])
                 ->whereExists(fn ($query) => $query->selectRaw('1')->from('bank_statement_lines_matches as m')
-                    ->whereColumn('m.bank_statement_line_id', 's.id')->whereNotNull('m.ledger_line_id'))
+                    ->whereColumn('m.bank_statement_line_id', 's.id'))
                 ->orderByDesc('s.date')->orderByDesc('s.id')->limit(300)->pluck('s.id');
             $matched = DB::table('bank_statement_lines_matches as m')
                 ->join('bank_statement_lines as s', 's.id', '=', 'm.bank_statement_line_id')
                 ->leftJoin('ledger_lines as l', 'l.id', '=', 'm.ledger_line_id')
-                ->whereIn('s.id', $matchedIds)->whereNotNull('m.ledger_line_id')
+                ->whereIn('s.id', $matchedIds)
                 ->orderByDesc('s.date')->orderByDesc('s.id')
-                ->get(['s.id', 's.date', 's.description', 's.amount', 'm.match_type', 'l.document', 'l.date as book_date', 'l.contact_name'])
+                ->get(['s.id', 's.date', 's.description', 's.amount', 'm.match_type', 'm.match_group_id', 'l.document', 'l.date as book_date', 'l.contact_name'])
                 ->groupBy('id')->map(fn ($group) => [
                     'id' => $group->first()->id,
+                    'match_group_id' => $group->first()->match_group_id,
                     'date' => $group->first()->date,
                     'description' => $group->first()->description,
                     'amount' => (float) $group->first()->amount,
@@ -67,6 +68,30 @@ class ReconciliationController extends Controller
                     'book_date' => $group->pluck('book_date')->filter()->unique()->implode(', '),
                     'contact_name' => $group->pluck('contact_name')->filter()->unique()->implode(', '),
                 ])->values();
+            $ledgerOnlyGroupIds = DB::table('bank_statement_lines_matches as m')
+                ->join('ledger_lines as l', 'l.id', '=', 'm.ledger_line_id')
+                ->whereNull('m.bank_statement_line_id')->where('m.match_type', 'zero')
+                ->where('l.company_id', $bank->company_id)->where('l.account_id', $bank->account_id)
+                ->whereBetween('l.date', [$monthStart, $until])->orderByDesc('l.date')->limit(300)
+                ->pluck('m.match_group_id')->unique()->values();
+            $ledgerOnlyMatched = $ledgerOnlyGroupIds->isEmpty() ? collect() : DB::table('bank_statement_lines_matches as m')
+                ->join('ledger_lines as l', 'l.id', '=', 'm.ledger_line_id')
+                ->whereNull('m.bank_statement_line_id')->whereIn('m.match_group_id', $ledgerOnlyGroupIds)
+                ->where('l.company_id', $bank->company_id)->where('l.account_id', $bank->account_id)
+                ->orderByDesc('l.date')
+                ->get(['m.id as match_id', 'm.match_group_id', 'l.date', 'l.document', 'l.contact_name', 'l.debit', 'l.credit'])
+                ->groupBy('match_group_id')->map(fn ($group) => [
+                    'id' => $group->first()->match_id,
+                    'match_group_id' => $group->first()->match_group_id,
+                    'date' => '—',
+                    'description' => 'Movimientos contables conciliados por saldo cero',
+                    'amount' => round((float) $group->sum(fn ($line) => (float) $line->debit - (float) $line->credit), 2),
+                    'match_type' => 'zero',
+                    'document' => $group->pluck('document')->filter()->unique()->implode(', '),
+                    'book_date' => $group->pluck('date')->unique()->implode(', '),
+                    'contact_name' => $group->pluck('contact_name')->filter()->unique()->implode(', '),
+                ])->values();
+            $matched = $matched->merge($ledgerOnlyMatched)->values();
         }
 
         return Inertia::render('Banks/Reconciliation', [
@@ -264,9 +289,9 @@ class ReconciliationController extends Controller
     public function match(Request $request): RedirectResponse
     {
         $request->validate([
-            'bank_line_ids' => ['required', 'array', 'min:1'],
+            'bank_line_ids' => ['present', 'array'],
             'bank_line_ids.*' => ['required', 'integer', 'distinct', 'exists:bank_statement_lines,id'],
-            'ledger_line_ids' => ['required', 'array', 'min:1'],
+            'ledger_line_ids' => ['present', 'array'],
             'ledger_line_ids.*' => ['required', 'integer', 'distinct', 'exists:ledger_lines,id'],
         ]);
 
@@ -275,7 +300,15 @@ class ReconciliationController extends Controller
 
     public function unmatch(Request $request): RedirectResponse
     {
-        return $this->run(fn () => $this->reconciler->unmatch($request->integer('line_id')), 'Se deshizo el cruce.');
+        $request->validate([
+            'line_id' => ['nullable', 'integer', 'required_without:match_group_id'],
+            'match_group_id' => ['nullable', 'uuid', 'required_without:line_id'],
+        ]);
+
+        return $this->run(
+            fn () => $this->reconciler->unmatch($request->filled('line_id') ? $request->integer('line_id') : null, $request->input('match_group_id')),
+            'Se deshizo el cruce.',
+        );
     }
 
     public function post(Request $request): RedirectResponse

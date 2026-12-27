@@ -91,6 +91,54 @@ class BankReconciliationMatchesTest extends TestCase
         $this->assertDatabaseCount('bank_statement_lines_matches', 0);
     }
 
+    public function test_reconciles_bank_only_lines_when_their_total_is_zero(): void
+    {
+        $bankLines = [$this->bankLine(100), $this->bankLine(-100)];
+
+        app(BankReconciler::class)->match($bankLines, []);
+
+        $matches = DB::table('bank_statement_lines_matches')->whereIn('bank_statement_line_id', $bankLines)->get();
+        $this->assertCount(2, $matches);
+        $this->assertSame(1, $matches->pluck('match_group_id')->unique()->count());
+        $this->assertSame(2, $matches->whereNull('ledger_line_id')->count());
+        $this->assertCount(0, app(BankReconciler::class)->summary($this->bank, '2026-12-31')['bank_only']->whereIn('id', $bankLines));
+
+        app(BankReconciler::class)->unmatch($bankLines[0]);
+        $this->assertDatabaseMissing('bank_statement_lines_matches', ['bank_statement_line_id' => $bankLines[0]]);
+        $this->assertDatabaseMissing('bank_statement_lines_matches', ['bank_statement_line_id' => $bankLines[1]]);
+    }
+
+    public function test_reconciles_ledger_only_lines_when_their_total_is_zero_and_can_unmatch_them(): void
+    {
+        $this->bankLine(1);
+        $ledgerLines = [$this->ledgerLine(100), $this->ledgerLine(-100)];
+
+        app(BankReconciler::class)->match([], $ledgerLines);
+
+        $matches = DB::table('bank_statement_lines_matches')->whereIn('ledger_line_id', $ledgerLines)->get();
+        $this->assertCount(2, $matches);
+        $this->assertSame(1, $matches->pluck('match_group_id')->unique()->count());
+        $this->assertSame(2, $matches->whereNull('bank_statement_line_id')->count());
+        $this->assertCount(0, app(BankReconciler::class)->summary($this->bank, '2026-12-31')['book_only']->whereIn('id', $ledgerLines));
+
+        app(BankReconciler::class)->unmatch(null, $matches->first()->match_group_id);
+        $this->assertDatabaseMissing('bank_statement_lines_matches', ['match_group_id' => $matches->first()->match_group_id]);
+    }
+
+    public function test_rejects_one_sided_reconciliation_when_the_total_is_not_zero(): void
+    {
+        $bankLine = $this->bankLine(100);
+
+        try {
+            app(BankReconciler::class)->match([$bankLine], []);
+            $this->fail('La conciliación de un solo lado con saldo distinto de cero debe rechazarse.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('suman cero', $exception->getMessage());
+        }
+
+        $this->assertDatabaseCount('bank_statement_lines_matches', 0);
+    }
+
     public function test_deleting_journal_entry_removes_its_bank_reconciliation_match(): void
     {
         [$entry, $groupId] = $this->journalWithMatchGroup('annulled');
@@ -186,7 +234,7 @@ class BankReconciliationMatchesTest extends TestCase
         return DB::table('ledger_lines')->insertGetId([
             'company_id' => $this->company->id, 'date' => '2026-12-01', 'account_code' => '111005',
             'account_id' => $bank->account_id, 'document' => 'CC-1-'.$number, 'document_type' => 'CC',
-            'debit' => $amount, 'credit' => 0, 'created_at' => now(), 'updated_at' => now(),
+            'debit' => max(0, $amount), 'credit' => max(0, -$amount), 'created_at' => now(), 'updated_at' => now(),
         ]);
     }
 

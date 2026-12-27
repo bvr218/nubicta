@@ -52,7 +52,7 @@ const bookOnly = computed(() => filterRows(s.value?.book_only ?? [], listSearch.
 const selectedBank = computed(() => (s.value?.bank_only ?? []).filter((l) => picked.bank.includes(l.id)));
 const selectedBook = computed(() => (s.value?.book_only ?? []).filter((l) => picked.book.includes(l.id)));
 const matchDifference = computed(() => Math.round((selectedBank.value.reduce((total, l) => total + l.amount, 0) - selectedBook.value.reduce((total, l) => total + l.amount, 0)) * 100) / 100);
-const canMatch = computed(() => selectedBank.value.length > 0 && selectedBook.value.length > 0 && matchDifference.value === 0);
+const canMatch = computed(() => (selectedBank.value.length > 0 || selectedBook.value.length > 0) && matchDifference.value === 0);
 const sameAmount = (l) => selectedBank.value.some((bankLine) => Math.abs(bankLine.amount - l.amount) < 0.01);
 const allVisibleSelected = (rows, selected) => rows.length > 0 && rows.every((row) => selected.includes(row.id));
 const toggleVisible = (list, rows, checked) => {
@@ -70,7 +70,7 @@ const updatePostingConcept = (line, selectedConcept) => {
         accountLabel[line.id] = '';
     }
 };
-const TYPES = { auto: 'Automático', manual: 'Manual', created: 'Contabilizado' };
+const TYPES = { auto: 'Automático', manual: 'Manual', created: 'Contabilizado', zero: 'Saldo cero' };
 
 const consult = () => router.get('/bancos/conciliacion', { cuenta: filters.cuenta, corte: filters.corte }, { preserveState: false });
 const opts = { preserveScroll: true, onStart: () => (busy.value = true), onFinish: () => (busy.value = false) };
@@ -79,7 +79,7 @@ const match = () => router.post('/bancos/conciliacion/cruzar', { bank_line_ids: 
     ...opts,
     onSuccess: () => { picked.bank = []; picked.book = []; },
 });
-const unmatch = (id) => router.post('/bancos/conciliacion/descruzar', { line_id: id }, opts);
+const unmatch = (line) => router.post('/bancos/conciliacion/descruzar', { line_id: line.id, match_group_id: line.match_group_id }, opts);
 const post = (l) => router.post('/bancos/conciliacion/contabilizar', {
     line_id: l.id,
     concept: concept[l.id],
@@ -238,10 +238,10 @@ const submitUpload = () => {
                     <span v-if="selectedBank.length || selectedBook.length" class="text-[11px]" :class="matchDifference === 0 ? 'text-[#2e7d32]' : 'text-[#c62828]'" role="status">
                         Diferencia: {{ money(matchDifference) }}
                     </span>
-                    <button type="button" class="s-btn s-btn-primary h-[28px]" :disabled="!canMatch || busy" @click="match"><Icon icon="link" /> Cruzar seleccionados ({{ picked.bank.length }} + {{ picked.book.length }})</button>
+                    <button type="button" class="s-btn s-btn-primary h-[28px]" :disabled="!canMatch || busy" @click="match"><Icon icon="link" /> {{ selectedBank.length && selectedBook.length ? 'Cruzar seleccionados' : 'Conciliar saldo cero' }} ({{ picked.bank.length }} + {{ picked.book.length }})</button>
                 </div>
             </div>
-            <p class="px-4 text-[11px] text-muted">Selecciona una o varias partidas aquí y sus registros contables a la derecha; los valores deben coincidir para cruzarlos. También puedes contabilizar una partida (4x1000, cuota de manejo, intereses...).</p>
+            <p class="px-4 text-[11px] text-muted">Selecciona partidas de ambas listas con valores iguales o movimientos de un solo lado cuyo total sea cero. También puedes contabilizar una partida (4x1000, cuota de manejo, intereses...).</p>
             <label class="relative mx-4 mb-3 mt-2 block max-w-[360px]">
                 <span class="sr-only">Filtrar movimientos del extracto</span>
                 <Icon icon="magnifying-glass" class="absolute left-3 top-[10px] text-muted" />
@@ -317,10 +317,10 @@ const submitUpload = () => {
             <table class="s-table">
                 <thead><tr><th>Fecha extracto</th><th>Descripción</th><th class="text-right">Valor</th><th>Comprobante</th><th>Fecha libros</th><th>Tipo</th><th></th></tr></thead>
                 <tbody>
-                    <tr v-for="m in matched" :key="m.id">
+                    <tr v-for="m in matched" :key="m.match_group_id + '-' + m.id">
                         <td class="whitespace-nowrap">{{ m.date }}</td><td class="max-w-[260px] truncate">{{ m.description }}</td>
                         <td class="text-right">{{ money(m.amount) }}</td><td>{{ m.document }}</td><td>{{ m.book_date }}</td><td>{{ TYPES[m.match_type] ?? m.match_type }}</td>
-                        <td><button type="button" class="s-btn-link text-[11px]" @click="unmatch(m.id)"><Icon icon="link-slash" /> Deshacer</button></td>
+                        <td><button type="button" class="s-btn-link text-[11px]" @click="unmatch(m)"><Icon icon="link-slash" /> Deshacer</button></td>
                     </tr>
                 </tbody>
             </table>

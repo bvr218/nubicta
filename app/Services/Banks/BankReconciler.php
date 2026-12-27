@@ -8,6 +8,7 @@ use App\Services\Accounting\AccountResolver;
 use App\Services\Ai\AiClient;
 use App\Services\Documents\JournalRegistrar;
 use App\Services\Documents\Numbering;
+use App\Support\CurrentCompany;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -85,7 +86,7 @@ class BankReconciler
         return DB::transaction(function () use ($bank, $from, $to): int {
             $lines = DB::table('bank_statement_lines')->where('bank_account_id', $bank->id)
                 ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('bank_statement_lines_matches as m')
-                    ->whereColumn('m.bank_statement_line_id', 'bank_statement_lines.id')->whereNotNull('m.ledger_line_id'))
+                    ->whereColumn('m.bank_statement_line_id', 'bank_statement_lines.id'))
                 ->whereBetween('date', [$from, $to])->orderBy('date')->orderBy('id')->lockForUpdate()->get();
             if ($lines->isEmpty()) {
                 return 0;
@@ -130,54 +131,100 @@ class BankReconciler
         $bankLineIds = array_values(array_unique($bankLineIds));
         $ledgerLineIds = array_values(array_unique($ledgerLineIds));
 
-        if (! $bankLineIds || ! $ledgerLineIds) {
-            throw new RuntimeException('Selecciona al menos un movimiento de cada lista.');
+        if (! $bankLineIds && ! $ledgerLineIds) {
+            throw new RuntimeException('Selecciona al menos un movimiento para conciliar.');
         }
 
         DB::transaction(function () use ($bankLineIds, $ledgerLineIds): void {
-            $bankLines = DB::table('bank_statement_lines')->whereIn('id', $bankLineIds)->lockForUpdate()->get();
-            if ($bankLines->count() !== count($bankLineIds)) {
+            $bankLines = $bankLineIds
+                ? DB::table('bank_statement_lines')->whereIn('id', $bankLineIds)->lockForUpdate()->get()
+                : collect();
+            if ($bankLineIds && $bankLines->count() !== count($bankLineIds)) {
                 throw new RuntimeException('Uno o más movimientos del extracto ya no están disponibles.');
             }
-            if ($bankLines->pluck('bank_account_id')->unique()->count() !== 1) {
+            if ($bankLines->isNotEmpty() && $bankLines->pluck('bank_account_id')->unique()->count() !== 1) {
                 throw new RuntimeException('Selecciona movimientos de una sola cuenta bancaria.');
             }
-            if (DB::table('bank_statement_lines_matches')->whereIn('bank_statement_line_id', $bankLineIds)->exists()) {
+            if ($bankLineIds && DB::table('bank_statement_lines_matches')->whereIn('bank_statement_line_id', $bankLineIds)->exists()) {
                 throw new RuntimeException('Uno o más movimientos del extracto ya están conciliados.');
             }
 
-            $bank = BankAccount::query()->findOrFail($bankLines->first()->bank_account_id);
-            $ledgerLines = DB::table('ledger_lines')->whereIn('id', $ledgerLineIds)
-                ->where('company_id', $bank->company_id)->where('account_id', $bank->account_id)
-                ->lockForUpdate()->get();
-            if ($ledgerLines->count() !== count($ledgerLineIds)) {
+            $ledgerLines = $ledgerLineIds
+                ? DB::table('ledger_lines')->whereIn('id', $ledgerLineIds)->where('company_id', CurrentCompany::id())
+                    ->lockForUpdate()->get()
+                : collect();
+            if ($ledgerLineIds && $ledgerLines->count() !== count($ledgerLineIds)) {
+                throw new RuntimeException('Uno o más movimientos contables no pertenecen a esta empresa.');
+            }
+
+            if ($bankLines->isNotEmpty()) {
+                $bank = BankAccount::query()->findOrFail($bankLines->first()->bank_account_id);
+            } else {
+                if ($ledgerLines->pluck('account_id')->unique()->count() !== 1) {
+                    throw new RuntimeException('Selecciona movimientos contables de una sola cuenta bancaria.');
+                }
+                $bank = BankAccount::query()->where('account_id', $ledgerLines->first()->account_id)->first()
+                    ?? throw new RuntimeException('Los movimientos contables no pertenecen a una cuenta bancaria.');
+            }
+            if ($ledgerLines->contains(fn ($line) => (int) $line->account_id !== (int) $bank->account_id)) {
                 throw new RuntimeException('Uno o más movimientos contables no pertenecen a esta cuenta bancaria.');
             }
-            if (DB::table('bank_statement_lines_matches')->whereIn('ledger_line_id', $ledgerLineIds)->exists()) {
+            if ($ledgerLineIds && DB::table('bank_statement_lines_matches')->whereIn('ledger_line_id', $ledgerLineIds)->exists()) {
                 throw new RuntimeException('Uno o más movimientos contables ya están conciliados.');
             }
 
             $bankTotal = round((float) $bankLines->sum('amount'), 2);
             $ledgerTotal = round((float) $ledgerLines->sum(fn ($line) => (float) $line->debit - (float) $line->credit), 2);
             $difference = round($bankTotal - $ledgerTotal, 2);
-            if ($difference !== 0.0) {
+            if (! $bankLineIds || ! $ledgerLineIds) {
+                $selectedTotal = $bankLineIds ? $bankTotal : $ledgerTotal;
+                if ($selectedTotal !== 0.0) {
+                    throw new RuntimeException('Los movimientos de un solo lado solo se pueden conciliar cuando suman cero.');
+                }
+            } elseif ($difference !== 0.0) {
                 throw new RuntimeException('Los valores seleccionados no coinciden. Diferencia: '.number_format($difference, 2, '.', ',').'.');
             }
 
             $groupId = (string) Str::uuid();
             $now = now();
             $matches = [];
-            foreach ($bankLines as $bankLine) {
-                foreach ($ledgerLines as $ledgerLine) {
+            if (! $ledgerLineIds) {
+                foreach ($bankLines as $bankLine) {
                     $matches[] = [
                         'bank_statement_line_id' => $bankLine->id,
-                        'ledger_line_id' => $ledgerLine->id,
+                        'ledger_line_id' => null,
                         'match_group_id' => $groupId,
-                        'match_type' => 'manual',
+                        'match_type' => 'zero',
                         'journal_entry_id' => null,
                         'created_at' => $now,
                         'updated_at' => $now,
                     ];
+                }
+            } elseif (! $bankLineIds) {
+                foreach ($ledgerLines as $ledgerLine) {
+                    $matches[] = [
+                        'bank_statement_line_id' => null,
+                        'ledger_line_id' => $ledgerLine->id,
+                        'match_group_id' => $groupId,
+                        'match_type' => 'zero',
+                        'journal_entry_id' => null,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ];
+                }
+            } else {
+                foreach ($bankLines as $bankLine) {
+                    foreach ($ledgerLines as $ledgerLine) {
+                        $matches[] = [
+                            'bank_statement_line_id' => $bankLine->id,
+                            'ledger_line_id' => $ledgerLine->id,
+                            'match_group_id' => $groupId,
+                            'match_type' => 'manual',
+                            'journal_entry_id' => null,
+                            'created_at' => $now,
+                            'updated_at' => $now,
+                        ];
+                    }
                 }
             }
             DB::table('bank_statement_lines_matches')->insert($matches);
@@ -328,10 +375,13 @@ class BankReconciler
         });
     }
 
-    public function unmatch(int $lineId): void
+    public function unmatch(?int $lineId, ?string $matchGroupId = null): void
     {
-        DB::transaction(function () use ($lineId): void {
-            $match = DB::table('bank_statement_lines_matches')->where('bank_statement_line_id', $lineId)->lockForUpdate()->first();
+        DB::transaction(function () use ($lineId, $matchGroupId): void {
+            $query = DB::table('bank_statement_lines_matches')->lockForUpdate();
+            $match = $matchGroupId
+                ? $query->where('match_group_id', $matchGroupId)->first()
+                : ($lineId ? $query->where('bank_statement_line_id', $lineId)->first() : null);
             if ($match) {
                 DB::table('bank_statement_lines_matches')->where('match_group_id', $match->match_group_id)->delete();
             }
@@ -342,7 +392,7 @@ class BankReconciler
     public function post(int $lineId, string $concept, ?int $accountId = null, ?int $contactId = null): string
     {
         $line = DB::table('bank_statement_lines')->find($lineId) ?? throw new RuntimeException('Movimiento del extracto no encontrado.');
-        if (DB::table('bank_statement_lines_matches')->where('bank_statement_line_id', $line->id)->whereNotNull('ledger_line_id')->exists()) {
+        if (DB::table('bank_statement_lines_matches')->where('bank_statement_line_id', $line->id)->exists()) {
             throw new RuntimeException('El movimiento ya está conciliado.');
         }
         $bank = BankAccount::query()->findOrFail($line->bank_account_id);
@@ -397,9 +447,9 @@ class BankReconciler
     /** @return array<int,true> */
     private function matchedLedgerIds(BankAccount $bank): array
     {
-        return DB::table('bank_statement_lines_matches as m')->join('bank_statement_lines as s', 's.id', '=', 'm.bank_statement_line_id')
-            ->where('s.bank_account_id', $bank->id)->whereNotNull('m.ledger_line_id')
-            ->pluck('ledger_line_id')->flip()->map(fn () => true)->all();
+        return DB::table('bank_statement_lines_matches as m')->join('ledger_lines as l', 'l.id', '=', 'm.ledger_line_id')
+            ->where('l.company_id', $bank->company_id)->where('l.account_id', $bank->account_id)
+            ->pluck('m.ledger_line_id')->flip()->map(fn () => true)->all();
     }
 
     private function createMatch(int $bankLineId, int $ledgerLineId, string $type, ?int $journalEntryId = null, ?string $matchGroupId = null): void
@@ -432,7 +482,7 @@ class BankReconciler
 
         $bankOnly = $first ? DB::table('bank_statement_lines')->where('bank_account_id', $bank->id)
             ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('bank_statement_lines_matches as m')
-                ->whereColumn('m.bank_statement_line_id', 'bank_statement_lines.id')->whereNotNull('m.ledger_line_id'))
+                ->whereColumn('m.bank_statement_line_id', 'bank_statement_lines.id'))
             ->where('date', '<=', $until)
             ->orderBy('date')->get() : collect();
         $taken = $this->matchedLedgerIds($bank);
