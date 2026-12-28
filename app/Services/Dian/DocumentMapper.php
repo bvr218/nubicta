@@ -202,6 +202,14 @@ class DocumentMapper
         $time = ($doc->created_at ?? now())->copy()->setTimezone('America/Bogota');
         $credit = (float) $doc->balance > 0;
         $settled = $doc instanceof SalesDocument && $doc->payment_form === 'contado';
+        $paymentTable = $doc instanceof SalesDocument ? 'sales_document_payments' : 'purchase_document_payments';
+        $paymentForeignKey = $doc instanceof SalesDocument ? 'sales_document_id' : 'purchase_document_id';
+        $meansCode = DB::table("$paymentTable as p")
+            ->leftJoin('payment_methods as m', 'm.id', '=', 'p.payment_method_id')
+            ->where("p.$paymentForeignKey", $doc->id)
+            ->whereNotNull('p.payment_method_id')
+            ->orderBy('p.id')
+            ->value('m.means_code');
         $external = $doc instanceof SalesDocument ? $doc->external_invoice : null;
 
         return [
@@ -223,7 +231,7 @@ class DocumentMapper
             'supplier' => $supplier,
             'customer' => $customer,
             'customization' => $mandate ? '11' : null,
-            'payment' => ['id' => $credit ? '2' : '1', 'code' => $credit ? 'ZZZ' : ($settled ? '1' : '10'), 'due_date' => ($doc->due_date ?? $doc->date)->toDateString(), 'show_due' => $settled],
+            'payment' => ['id' => $credit ? '2' : '1', 'code' => filled($meansCode) ? (string) $meansCode : ($credit ? 'ZZZ' : ($settled ? '1' : '10')), 'due_date' => ($doc->due_date ?? $doc->date)->toDateString(), 'show_due' => $settled],
             'lines' => $lines,
             'taxes' => $docTaxes,
             'withholdings' => [],
