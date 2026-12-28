@@ -212,8 +212,9 @@ class BankReconciler
         $bankOnly = $first ? DB::table('bank_statement_lines')->where('bank_account_id', $bank->id)->whereNull('ledger_line_id')->where('date', '<=', $until)
             ->orderBy('date')->get() : collect();
         $taken = $this->matchedLedgerIds($bank);
+        $monthStart = Carbon::parse($until)->startOfMonth()->toDateString();
         $bookOnly = $first ? DB::table('ledger_lines')->where('company_id', $bank->company_id)->where('account_id', $bank->account_id)
-            ->whereBetween('date', [$first, $until])->orderBy('date')->orderBy('id')
+            ->whereBetween('date', [$monthStart, $until])->orderBy('date')->orderBy('id')
             ->get(['id', 'date', 'document', 'document_type', 'identification', 'contact_name', 'debit', 'credit'])
             ->reject(fn ($l) => isset($taken[$l->id]))->values() : collect();
 
