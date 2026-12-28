@@ -19,6 +19,7 @@ const additionalInstructions = ref('');
 const renderingPdf = ref(false);
 const pdfRenderError = ref('');
 const picked = reactive({ bank: null, book: null });
+const listSearch = reactive({ bank: '', book: '' });
 const concept = reactive(Object.fromEntries((props.summary?.bank_only ?? []).map((l) => [l.id, l.suggest])));
 const accountFor = reactive({});
 const accountLabel = reactive({});
@@ -27,6 +28,16 @@ const s = props.summary;
 
 const bankPick = computed(() => s?.bank_only.find((l) => l.id === picked.bank));
 const bookPick = computed(() => s?.book_only.find((l) => l.id === picked.book));
+const searchText = (value) => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const filterRows = (rows, query, fields) => {
+    const term = searchText(query.trim());
+    return term ? rows.filter((row) => fields.some((field) => {
+        const value = row[field];
+        return [value, field === 'amount' ? money(value) : null].some((candidate) => searchText(candidate).includes(term));
+    })) : rows;
+};
+const bankOnly = computed(() => filterRows(s?.bank_only ?? [], listSearch.bank, ['date', 'description', 'reference', 'branch', 'amount']));
+const bookOnly = computed(() => filterRows(s?.book_only ?? [], listSearch.book, ['date', 'document', 'contact', 'amount']));
 const canMatch = computed(() => bankPick.value && bookPick.value && Math.abs(bankPick.value.amount - bookPick.value.amount) < 0.01);
 const sameAmount = (l) => bankPick.value && Math.abs(bankPick.value.amount - l.amount) < 0.01;
 const TYPES = { auto: 'Automático', manual: 'Manual', created: 'Contabilizado' };
@@ -174,16 +185,22 @@ const submitUpload = () => {
     <div v-if="s" class="mt-[14px] grid gap-[14px] xl:grid-cols-2 [&>*]:min-w-0">
         <section class="s-card">
             <div class="flex items-center justify-between px-4 pt-3">
-                <h3 class="text-[13px] font-bold">En el extracto y no en libros ({{ s.bank_only.length }})</h3>
+                <h3 class="text-[13px] font-bold">En el extracto y no en libros ({{ bankOnly.length }})</h3>
                 <button type="button" class="s-btn s-btn-primary h-[28px]" :disabled="!canMatch || busy" @click="match"><Icon icon="link" /> Cruzar seleccionados</button>
             </div>
             <p class="px-4 text-[11px] text-muted">Selecciona una partida aquí y su registro contable a la derecha para cruzarlos, o contabilízala (4x1000, cuota de manejo, intereses...).</p>
+            <label class="relative mx-4 mb-3 mt-2 block max-w-[360px]">
+                <span class="sr-only">Filtrar movimientos del extracto</span>
+                <Icon icon="magnifying-glass" class="absolute left-3 top-[10px] text-muted" />
+                <input v-model="listSearch.bank" class="s-input h-[32px] pl-9 pr-9" placeholder="Filtrar por cualquier columna" />
+                <button v-if="listSearch.bank" type="button" class="absolute right-2 top-[7px] text-muted" aria-label="Limpiar filtro del extracto" @click="listSearch.bank = ''"><Icon icon="xmark" /></button>
+            </label>
             <div class="max-h-[560px] overflow-y-auto">
                 <div class="s-table-wrap">
                     <table class="s-table">
                         <thead><tr><th></th><th>Fecha</th><th>Descripción</th><th class="text-right">Valor</th><th>Contabilizar como</th><th></th></tr></thead>
                         <tbody>
-                            <tr v-for="l in s.bank_only" :key="l.id" :class="picked.bank === l.id && 'bg-[#e0f2fe]'">
+                            <tr v-for="l in bankOnly" :key="l.id" :class="picked.bank === l.id && 'bg-[#e0f2fe]'">
                                 <td><input v-model="picked.bank" type="radio" :value="l.id" /></td>
                                 <td class="whitespace-nowrap">{{ l.date }}</td>
                                 <td class="max-w-[220px]"><div class="truncate" :title="l.description">{{ l.description }}</div><div class="text-[10.5px] text-muted">{{ l.reference }} {{ l.branch }}</div></td>
@@ -198,7 +215,7 @@ const submitUpload = () => {
                                 </td>
                                 <td><button type="button" class="s-btn s-btn-outline h-[26px] px-2 text-[11px]" :disabled="busy" @click="post(l)">Contabilizar</button></td>
                             </tr>
-                            <tr v-if="!s.bank_only.length"><td colspan="6" class="py-4 text-center text-muted">Todo el extracto está conciliado.</td></tr>
+                            <tr v-if="!bankOnly.length"><td colspan="6" class="py-4 text-center text-muted">{{ listSearch.bank.trim() ? 'No se encontraron movimientos que coincidan.' : 'Todo el extracto está conciliado.' }}</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -206,21 +223,27 @@ const submitUpload = () => {
         </section>
 
         <section class="s-card">
-            <h3 class="px-4 pt-3 text-[13px] font-bold">En libros y no en el extracto ({{ s.book_only.length }})</h3>
+            <h3 class="px-4 pt-3 text-[13px] font-bold">En libros y no en el extracto ({{ bookOnly.length }})</h3>
             <p class="px-4 text-[11px] text-muted">Cheques o pagos aún no cobrados y consignaciones en tránsito. Se resaltan los que tienen el mismo valor de la partida seleccionada.</p>
+            <label class="relative mx-4 mb-3 mt-2 block max-w-[360px]">
+                <span class="sr-only">Filtrar movimientos de libros</span>
+                <Icon icon="magnifying-glass" class="absolute left-3 top-[10px] text-muted" />
+                <input v-model="listSearch.book" class="s-input h-[32px] pl-9 pr-9" placeholder="Filtrar por cualquier columna" />
+                <button v-if="listSearch.book" type="button" class="absolute right-2 top-[7px] text-muted" aria-label="Limpiar filtro de libros" @click="listSearch.book = ''"><Icon icon="xmark" /></button>
+            </label>
             <div class="max-h-[560px] overflow-y-auto">
                 <div class="s-table-wrap">
                     <table class="s-table">
                         <thead><tr><th></th><th>Fecha</th><th>Comprobante</th><th>Tercero</th><th class="text-right">Valor</th></tr></thead>
                         <tbody>
-                            <tr v-for="l in s.book_only" :key="l.id" :class="[picked.book === l.id && 'bg-[#e0f2fe]', sameAmount(l) && picked.book !== l.id && 'bg-[#fff8e1]']">
+                            <tr v-for="l in bookOnly" :key="l.id" :class="[picked.book === l.id && 'bg-[#e0f2fe]', sameAmount(l) && picked.book !== l.id && 'bg-[#fff8e1]']">
                                 <td><input v-model="picked.book" type="radio" :value="l.id" /></td>
                                 <td class="whitespace-nowrap">{{ l.date }}</td>
                                 <td class="whitespace-nowrap">{{ l.document }}</td>
                                 <td class="max-w-[200px] truncate" :title="l.contact">{{ l.contact }}</td>
                                 <td class="whitespace-nowrap text-right" :class="l.amount < 0 && 'text-[#c62828]'">{{ money(l.amount) }}</td>
                             </tr>
-                            <tr v-if="!s.book_only.length"><td colspan="5" class="py-4 text-center text-muted">No hay registros pendientes.</td></tr>
+                            <tr v-if="!bookOnly.length"><td colspan="5" class="py-4 text-center text-muted">{{ listSearch.book.trim() ? 'No se encontraron registros que coincidan.' : 'No hay registros pendientes.' }}</td></tr>
                         </tbody>
                     </table>
                 </div>
