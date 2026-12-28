@@ -42,7 +42,7 @@ class ComplianceCheck
         $rows = [
             $this->row('Ingresos facturados (base de facturas y notas)', (float) $sales->base, $income, $num('ingresos'), 'Contabilidad: cuentas 41. Si no cuadra, revisa comprobantes manuales a ingresos o facturas sin contabilizar.'),
             $this->row('IVA generado', $salesVat, $vatOut, $num('iva_generado'), 'Documentos: impuestos de tipo IVA histórico; sin detalle se supone IVA el total de impuestos de la línea o del documento sin líneas. Contabilidad: IVA de la cuenta 2408 que mueven las ventas (las notas crédito lo restan).'),
-            $this->row('IVA descontable', $purchaseVat, $vatIn, $num('iva_descontable'), 'Documentos: impuestos de tipo IVA histórico; sin detalle se supone IVA el total de impuestos de la línea o del documento sin líneas. Contabilidad: IVA de la cuenta 2408 que mueven las compras.'),
+            $this->row('IVA descontable', $purchaseVat, $vatIn, $num('iva_descontable'), 'Documentos: impuestos de tipo IVA histórico e ítems contabilizados directamente en cuentas 2408; sin detalle se supone IVA el total de impuestos de la línea o del documento sin líneas. Contabilidad: IVA de la cuenta 2408 que mueven las compras.'),
             ['concept' => 'Facturas de proveedores que ve la DIAN', 'documents' => $inboxCount, 'ledger' => $inboxCount - count($unregistered), 'declared' => null,
                 'diff' => count($unregistered), 'ok' => ! $unregistered, 'note' => 'Documentos = recibidos en la Bandeja DIAN. Contabilidad = ya registrados como compra. La diferencia son facturas sin registrar: la DIAN sí las ve.'],
         ];
@@ -75,11 +75,23 @@ class ComplianceCheck
             ->groupBy('i.id', "i.$documentId", 'i.tax_total')
             ->selectRaw("i.$documentId document_id, case when count(t.id) = 0 then i.tax_total else sum(case when t.type = 'IVA' then t.value else 0 end) end iva");
         $documentVat = DB::query()->fromSub($itemVat, 'item_vat')->groupBy('document_id')->selectRaw('document_id, sum(iva) iva');
+        $directAccountVat = $purchase
+            ? $filter(DB::table("$items as i")->join("$documents as d", 'd.id', '=', "i.$documentId"))
+                ->join('accounts as a', 'a.id', '=', 'i.account_id')->where('a.company_id', $cid)
+                ->where('a.code', 'like', config('exogena.iva').'%')
+                ->groupBy("i.$documentId")->selectRaw("i.$documentId document_id, sum(i.subtotal) iva")
+            : null;
         $sign = $purchase ? "case when d.type in ('NC', 'NA') then -1 else 1 end" : "case when d.type = 'NC' then -1 else 1 end";
 
-        return (float) $filter(DB::table("$documents as d"))
-            ->leftJoinSub($documentVat, 'document_vat', 'document_vat.document_id', '=', 'd.id')
-            ->selectRaw("coalesce(sum(($sign) * coalesce(document_vat.iva, d.tax_total)), 0) iva")->value('iva');
+        $query = $filter(DB::table("$documents as d"))
+            ->leftJoinSub($documentVat, 'document_vat', 'document_vat.document_id', '=', 'd.id');
+        if ($purchase) {
+            $query->leftJoinSub($directAccountVat, 'direct_account_vat', 'direct_account_vat.document_id', '=', 'd.id');
+        }
+
+        return (float) $query
+            ->selectRaw("coalesce(sum(($sign) * (coalesce(document_vat.iva, d.tax_total) + ".($purchase ? 'coalesce(direct_account_vat.iva, 0)' : '0').')), 0) iva')
+            ->value('iva');
     }
 
     /**
