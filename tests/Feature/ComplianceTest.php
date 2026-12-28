@@ -157,6 +157,30 @@ class ComplianceTest extends TestCase
         $this->assertTrue($r['rows'][2]['ok']);
     }
 
+    public function test_purchase_vat_documents_include_items_posted_directly_to_vat_accounts(): void
+    {
+        $contact = $this->contact('800000006', 'Agencia de Aduanas');
+        $vatAccountId = DB::table('accounts')->insertGetId([
+            'company_id' => $this->company->id, 'code' => '240805', 'name' => 'IVA descontable', 'level' => 5, 'nature' => 'debito',
+            'transactional' => true, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $documentId = DB::table('purchase_documents')->insertGetId([
+            'company_id' => $this->company->id, 'type' => 'FC', 'number' => 1, 'name' => 'FC-1-1', 'date' => '2026-11-10',
+            'contact_id' => $contact->id, 'subtotal' => 15507000, 'tax_total' => 0, 'total' => 15507000,
+        ]);
+        DB::table('purchase_document_items')->insert([
+            'purchase_document_id' => $documentId, 'item_type' => 'Account', 'account_id' => $vatAccountId, 'description' => 'IVA de importación',
+            'quantity' => 1, 'price' => 15507000, 'subtotal' => 15507000, 'tax_total' => 0, 'total' => 15507000,
+        ]);
+        $this->ledger('2026-11-10', '240805', 15507000, 0, $contact->id, 'FC-1-1');
+
+        $row = app(ComplianceCheck::class)->period('2026-11-01', '2026-11-30')['rows'][2];
+
+        $this->assertEquals(15507000, $row['documents']);
+        $this->assertEquals(15507000, $row['ledger']);
+        $this->assertTrue($row['ok']);
+    }
+
     public function test_exogenous_1010_partners_and_margin_report(): void
     {
         $a = $this->contact('10000001', 'Socio Uno', 'natural');
