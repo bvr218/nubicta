@@ -125,6 +125,19 @@ class BankReconciliationMatchesTest extends TestCase
         $this->assertDatabaseMissing('bank_statement_lines_matches', ['match_group_id' => $matches->first()->match_group_id]);
     }
 
+    public function test_lists_book_lines_from_the_selected_month_when_no_statement_is_loaded(): void
+    {
+        $inMonth = [$this->ledgerLine(100), $this->ledgerLine(50)];
+        $beforeMonth = $this->ledgerLine(10);
+        DB::table('ledger_lines')->whereIn('id', $inMonth)->update(['date' => '2027-01-01']);
+        DB::table('ledger_lines')->where('id', $beforeMonth)->update(['date' => '2026-12-31']);
+
+        $summary = app(BankReconciler::class)->summary($this->bank, '2027-01-31');
+
+        $this->assertNull($summary['from']);
+        $this->assertEqualsCanonicalizing($inMonth, $summary['book_only']->pluck('id')->all());
+    }
+
     public function test_rejects_one_sided_reconciliation_when_the_total_is_not_zero(): void
     {
         $bankLine = $this->bankLine(100);
