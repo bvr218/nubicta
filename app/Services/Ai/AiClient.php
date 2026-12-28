@@ -15,6 +15,10 @@ use Throwable;
  */
 class AiClient
 {
+    private const MAX_DIAGNOSTIC_CONTENT_LENGTH = 100_000;
+
+    private ?array $lastResponseDetails = null;
+
     public function __construct(private readonly array $settings) {}
 
     public static function forCurrentCompany(): self
@@ -42,9 +46,16 @@ class AiClient
         return max(0, min(100, (int) ($this->settings['min_confidence'] ?? 70)));
     }
 
-    /** @param list<array{role:string, content:string}> $messages */
+    /** @return array<string, mixed>|null */
+    public function lastResponseDetails(): ?array
+    {
+        return $this->lastResponseDetails;
+    }
+
+    /** @param list<array{role:string, content:string|list<array<string, mixed>>}> $messages */
     public function chat(array $messages, ?int $timeout = null): string
     {
+        $this->lastResponseDetails = null;
         $timeout ??= max(10, (int) ($this->settings['timeout'] ?? 90));
         @set_time_limit($timeout + 30);
 
@@ -55,14 +66,44 @@ class AiClient
                 fn (Throwable $e) => $e instanceof RequestException && $e->response->status() === 429, throw: false)
             ->post($this->endpoint(), ['model' => $this->model(), 'messages' => $messages, 'temperature' => 0]);
 
+        $payload = $response->json();
+        $payload = is_array($payload) ? $payload : [];
+        $choices = is_array($payload['choices'] ?? null) ? $payload['choices'] : [];
+        $choice = is_array($choices[0] ?? null) ? $choices[0] : [];
+        $message = is_array($choice) ? ($choice['message'] ?? []) : [];
+        $rawContent = is_array($message) ? ($message['content'] ?? null) : null;
+        $diagnosticContent = is_string($rawContent) ? preg_replace('/<think>.*?<\/think>/s', '[razonamiento omitido]', $rawContent) : null;
+        if ($diagnosticContent === null && is_string($rawContent)) {
+            $diagnosticContent = '[No se pudo filtrar el bloque de razonamiento de la respuesta.]';
+        }
+        $contentTruncated = is_string($diagnosticContent) && mb_strlen($diagnosticContent) > self::MAX_DIAGNOSTIC_CONTENT_LENGTH;
+        $providerError = $payload['error'] ?? null;
+        $this->lastResponseDetails = [
+            'http_status' => $response->status(),
+            'response_id' => is_string($payload['id'] ?? null) ? $payload['id'] : null,
+            'model' => is_string($payload['model'] ?? null) ? $payload['model'] : null,
+            'finish_reason' => is_string($choice['finish_reason'] ?? null) ? $choice['finish_reason'] : null,
+            'usage' => is_array($payload['usage'] ?? null) ? $payload['usage'] : null,
+            'content_type' => get_debug_type($rawContent),
+            'content' => is_string($diagnosticContent)
+                ? ($contentTruncated ? mb_substr($diagnosticContent, 0, self::MAX_DIAGNOSTIC_CONTENT_LENGTH) : $diagnosticContent)
+                : null,
+            'content_truncated' => $contentTruncated,
+            'provider_error' => is_array($providerError) ? [
+                'type' => is_string($providerError['type'] ?? null) ? $providerError['type'] : null,
+                'code' => is_string($providerError['code'] ?? null) ? $providerError['code'] : null,
+                'message' => is_string($providerError['message'] ?? null) ? mb_substr($providerError['message'], 0, 1000) : null,
+            ] : null,
+        ];
+
         if ($response->status() === 429) {
             throw new RuntimeException('El proveedor de IA rechazó la solicitud por límite de uso (HTTP 429). Espera un momento e intenta de nuevo; los modelos gratuitos permiten pocas solicitudes por minuto.');
         }
         if ($response->failed()) {
-            $error = $response->json('error.message') ?? $response->json('message') ?? mb_substr($response->body(), 0, 300);
+            $error = data_get($payload, 'error.message') ?? data_get($payload, 'message') ?? mb_substr($response->body(), 0, 300);
             throw new RuntimeException("HTTP {$response->status()}: ".(is_string($error) ? $error : json_encode($error)));
         }
-        $content = $response->json('choices.0.message.content');
+        $content = $rawContent;
         if (! is_string($content) || trim($content) === '') {
             throw new RuntimeException('La IA respondió sin contenido');
         }

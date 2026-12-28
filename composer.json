@@ -14,6 +14,7 @@
         "laravel/tinker": "^3.0",
         "maatwebsite/excel": "^4.0",
         "predis/predis": "^3.7",
+        "smalot/pdfparser": "^2.12",
         "spatie/browsershot": "^5.4",
         "spatie/laravel-permission": "^8.3",
         "tightenco/ziggy": "^2.6"
