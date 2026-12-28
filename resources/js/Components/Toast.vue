@@ -6,16 +6,26 @@ const page = usePage();
 const message = ref(null);
 let timer = null;
 
+const show = (text, type) => {
+    if (!text) return;
+    message.value = { text, type };
+    clearTimeout(timer);
+    timer = setTimeout(() => (message.value = null), 5000);
+};
+
 watch(
     () => page.props.flash,
     (flash) => {
         const text = flash?.success || flash?.error;
-        if (!text) return;
-        message.value = { text, type: flash.error ? 'error' : 'success' };
-        clearTimeout(timer);
-        timer = setTimeout(() => (message.value = null), 5000);
+        show(text, flash?.error ? 'error' : 'success');
     },
     { immediate: true, deep: true },
+);
+
+watch(
+    () => page.props.errors?.line,
+    (text) => show(text, 'error'),
+    { immediate: true },
 );
 </script>
 

@@ -401,7 +401,21 @@ class BankReconciler
         if (! $counter) {
             throw new RuntimeException('Selecciona la cuenta contable de contrapartida.');
         }
-        $contact = $contactId ?: Contact::query()->where('identification', config('accounting.bank_contact'))->value('id');
+        $requiresThirdParty = DB::table('accounts')->whereIn('id', [$bank->account_id, $counter])
+            ->where(fn ($query) => $query->where('requires_third_party', true)->orWhereNotNull('due_type'))
+            ->exists();
+        $contact = $contactId;
+        if ($requiresThirdParty) {
+            $bankNit = trim((string) $bank->bank_nit);
+            if ($bankNit === '') {
+                throw new RuntimeException('Diligencia el NIT del banco en la forma de pago asociada antes de contabilizar.');
+            }
+            $contact = $contactId
+                ? Contact::query()->whereKey($contactId)->where('identification', $bankNit)->where('branch_office', 0)->value('id')
+                : null;
+            $contact ??= Contact::query()->where('identification', $bankNit)->where('branch_office', 0)->value('id');
+            $contact ??= $this->bankContact($bank, $bankNit)->id;
+        }
         $amount = abs((float) $line->amount);
         $income = (float) $line->amount > 0;
         $description = mb_substr(trim(($def['label'] ?? '').' - '.($line->description ?? '')), 0, 190);
@@ -423,6 +437,14 @@ class BankReconciler
 
             return $je->name;
         });
+    }
+
+    private function bankContact(BankAccount $bank, string $identification): Contact
+    {
+        return Contact::query()->firstOrCreate(
+            ['company_id' => $bank->company_id, 'identification' => $identification, 'branch_office' => 0],
+            ['is_other' => true, 'person_type' => 'juridica', 'identification_type' => '31', 'business_name' => $bank->name],
+        );
     }
 
     /** Sugerencia de concepto segun la descripcion del extracto. */

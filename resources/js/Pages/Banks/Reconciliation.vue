@@ -181,8 +181,6 @@ const submitUpload = () => {
         </form>
     </section>
 
-    <div v-if="errors.line" class="mt-[14px] rounded-[2px] border border-[#e57373] bg-[#fdecea] px-4 py-2 text-[12px] text-[#c62828]">{{ errors.line }}</div>
-
     <div v-if="pdfInstructionsOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4" @click.self="!upload.processing && !renderingPdf && (pdfInstructionsOpen = false)">
         <section class="s-card w-full max-w-[560px] p-5" role="dialog" aria-modal="true" aria-labelledby="pdf-instructions-title">
             <h2 id="pdf-instructions-title" class="text-[18px] font-semibold text-ink">Instrucciones IA adicionales para este banco</h2>

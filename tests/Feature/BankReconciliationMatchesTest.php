@@ -4,9 +4,13 @@ namespace Tests\Feature;
 
 use App\Models\BankAccount;
 use App\Models\Company;
+use App\Models\Contact;
+use App\Models\DocumentType;
 use App\Models\JournalEntry;
 use App\Services\Banks\BankReconciler;
 use App\Services\Documents\DocumentReverser;
+use App\Services\Documents\JournalRegistrar;
+use App\Services\Documents\Numbering;
 use App\Support\CurrentCompany;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -34,7 +38,7 @@ class BankReconciliationMatchesTest extends TestCase
         $accountId = DB::table('accounts')->insertGetId([
             'company_id' => $this->company->id, 'code' => '111005', 'name' => 'Banco prueba',
             'level' => 5, 'nature' => 'debito', 'category' => 'Caja - Bancos',
-            'transactional' => true, 'created_at' => now(), 'updated_at' => now(),
+            'transactional' => true, 'requires_third_party' => false, 'created_at' => now(), 'updated_at' => now(),
         ]);
         $bankId = DB::table('bank_accounts')->insertGetId([
             'company_id' => $this->company->id, 'account_id' => $accountId, 'name' => 'Banco prueba',
@@ -47,6 +51,87 @@ class BankReconciliationMatchesTest extends TestCase
     {
         CurrentCompany::set(null);
         parent::tearDown();
+    }
+
+    public function test_creates_bank_contact_when_counter_account_requires_a_third_party(): void
+    {
+        $bankNit = '830123456';
+        $this->bank->update(['bank_nit' => $bankNit]);
+        $counterAccountId = DB::table('accounts')->insertGetId([
+            'company_id' => $this->company->id, 'code' => '51159501', 'name' => 'GMF',
+            'level' => 5, 'nature' => 'debito', 'transactional' => true, 'requires_third_party' => true,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $bankLine = $this->bankLine(100);
+        $documentType = new DocumentType();
+        $documentType->id = 1;
+
+        $this->mock(Numbering::class, fn ($mock) => $mock->shouldReceive('journalType')
+            ->once()->with('1', 'Comprobante contable')->andReturn($documentType));
+        $this->mock(JournalRegistrar::class, function ($mock): void {
+            $mock->shouldReceive('journal')->once()->andReturnUsing(function (array $data): JournalEntry {
+                foreach ($data['items'] as $item) {
+                    DB::table('ledger_lines')->insert([
+                        'company_id' => $this->company->id,
+                        'date' => $data['date'],
+                        'account_code' => DB::table('accounts')->where('id', $item['account_id'])->value('code'),
+                        'account_id' => $item['account_id'],
+                        'contact_id' => $item['contact_id'],
+                        'document' => 'CC-1-1',
+                        'document_type' => 'CC',
+                        'debit' => $item['debit'],
+                        'credit' => $item['credit'],
+                        'source' => 'erp',
+                    ]);
+                }
+
+                $entry = new JournalEntry();
+                $entry->name = 'CC-1-1';
+
+                return $entry;
+            });
+        });
+
+        app(BankReconciler::class)->post($bankLine, 'gmf');
+
+        $contact = Contact::query()->where('identification', $bankNit)->firstOrFail();
+        $this->assertSame('Banco prueba', $contact->name);
+        $this->assertTrue($contact->is_other);
+        $this->assertSame($contact->id, DB::table('ledger_lines')->where('document', 'CC-1-1')
+            ->where('account_id', $counterAccountId)->value('contact_id'));
+    }
+
+    public function test_requires_bank_nit_before_posting_when_an_account_requires_a_third_party(): void
+    {
+        DB::table('accounts')->insert([
+            'company_id' => $this->company->id, 'code' => '51159501', 'name' => 'GMF',
+            'level' => 5, 'nature' => 'debito', 'transactional' => true, 'requires_third_party' => true,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $bankLine = $this->bankLine(100);
+
+        try {
+            app(BankReconciler::class)->post($bankLine, 'gmf');
+            $this->fail('Debe solicitarse el NIT del banco antes de contabilizar.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('NIT del banco', $exception->getMessage());
+        }
+
+        $this->assertDatabaseCount('journal_entries', 0);
+        $this->assertDatabaseCount('contacts', 0);
+    }
+
+    public function test_syncs_bank_nit_from_payment_method_to_bank_account(): void
+    {
+        DB::table('payment_methods')->insert([
+            'company_id' => $this->company->id, 'name' => 'Banco prueba', 'type' => 'CarteraProveedor',
+            'means_code' => '42', 'account_id' => $this->bank->account_id, 'bank_nit' => '830123456',
+            'active' => true, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        BankAccount::syncFromPaymentMethods($this->company->id);
+
+        $this->assertDatabaseHas('bank_accounts', ['id' => $this->bank->id, 'bank_nit' => '830123456']);
     }
 
     public function test_matches_one_bank_line_to_many_ledger_lines_and_unmatches_the_whole_group(): void
@@ -247,7 +332,7 @@ class BankReconciliationMatchesTest extends TestCase
         return DB::table('ledger_lines')->insertGetId([
             'company_id' => $this->company->id, 'date' => '2026-12-01', 'account_code' => '111005',
             'account_id' => $bank->account_id, 'document' => 'CC-1-'.$number, 'document_type' => 'CC',
-            'debit' => max(0, $amount), 'credit' => max(0, -$amount), 'created_at' => now(), 'updated_at' => now(),
+            'debit' => max(0, $amount), 'credit' => max(0, -$amount),
         ]);
     }
 

@@ -2,10 +2,11 @@
 
 namespace App\Http\Controllers\Banks;
 
+use App\Exports\ArrayExport;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\DashboardController;
-use App\Exports\ArrayExport;
 use App\Models\BankAccount;
+use App\Services\Banks\BancolombiaStatementParser;
 use App\Services\Banks\BankPdfAiDiagnosticException;
 use App\Services\Banks\BankPdfStatementConverter;
 use App\Services\Banks\BankReconciler;
@@ -26,6 +27,7 @@ class ReconciliationController extends Controller
 
     public function index(Request $request): Response
     {
+        BankAccount::syncFromPaymentMethods(CurrentCompany::id());
         $banks = BankAccount::query()->where('active', true)->where('kind', '!=', 'caja')->with('account:id,code')->orderBy('id')->get();
         $bank = $banks->firstWhere('id', $request->integer('cuenta')) ?? $banks->first();
         $until = $request->input('corte') ?: ($bank ? (DB::table('bank_statement_lines')->where('bank_account_id', $bank->id)->max('date') ?? now()->toDateString()) : now()->toDateString());
@@ -117,7 +119,7 @@ class ReconciliationController extends Controller
             'statements' => $bank ? DB::table('bank_statements')->where('bank_account_id', $bank->id)->orderByDesc('id')->limit(12)
                 ->get(['id', 'file_name', 'format', 'period_from', 'period_to', 'lines_count', 'opening_balance', 'closing_balance', 'ai_diagnostic_id', 'created_at'])
                 ->map(fn ($statement) => [
-                    ... (array) $statement,
+                    ...(array) $statement,
                     'ai_diagnostic_url' => $statement->ai_diagnostic_id
                         ? route('bancos.conciliacion.ai-diagnostics.download', ['diagnostic' => $statement->ai_diagnostic_id])
                         : null,
@@ -248,7 +250,7 @@ class ReconciliationController extends Controller
         abort_unless(is_string($tsv) && $tsv !== '', 404);
         $prefix = $this->diagnosticSourceFilePrefix(is_array($json) ? $json : []);
 
-        $lines = app(\App\Services\Banks\BancolombiaStatementParser::class)->parseText($tsv)['lines'];
+        $lines = app(BancolombiaStatementParser::class)->parseText($tsv)['lines'];
         $rows = array_map(fn ($line) => [
             $line['date'],
             $line['description'],
