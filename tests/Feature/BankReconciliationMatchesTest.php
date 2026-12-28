@@ -4,7 +4,9 @@ namespace Tests\Feature;
 
 use App\Models\BankAccount;
 use App\Models\Company;
+use App\Models\JournalEntry;
 use App\Services\Banks\BankReconciler;
+use App\Services\Documents\DocumentReverser;
 use App\Support\CurrentCompany;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -87,6 +89,48 @@ class BankReconciliationMatchesTest extends TestCase
         }
 
         $this->assertDatabaseCount('bank_statement_lines_matches', 0);
+    }
+
+    public function test_deleting_journal_entry_removes_its_bank_reconciliation_match(): void
+    {
+        [$entry, $groupId] = $this->journalWithMatchGroup('annulled');
+
+        app(DocumentReverser::class)->deleteJournal($entry);
+
+        $this->assertDatabaseMissing('bank_statement_lines_matches', ['match_group_id' => $groupId]);
+    }
+
+    public function test_editing_journal_entry_removes_the_whole_match_group_before_ledger_lines_are_reversed(): void
+    {
+        [$entry, $groupId] = $this->journalWithMatchGroup('posted');
+
+        app(DocumentReverser::class)->prepareEdit($entry);
+
+        $this->assertDatabaseMissing('bank_statement_lines_matches', ['match_group_id' => $groupId]);
+    }
+
+    private function journalWithMatchGroup(string $status): array
+    {
+        $entryId = DB::table('journal_entries')->insertGetId([
+            'company_id' => $this->company->id, 'name' => 'CC-1-1', 'date' => '2026-12-01',
+            'status' => $status, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $bankLineIds = [$this->bankLine(50), $this->bankLine(50)];
+        $ledgerLineIds = [$this->ledgerLine(40), $this->ledgerLine(30), $this->ledgerLine(30)];
+        DB::table('ledger_lines')->whereIn('id', $ledgerLineIds)->update(['document' => 'CC-1-1', 'source' => 'erp']);
+        $groupId = (string) \Illuminate\Support\Str::uuid();
+        $now = now();
+        foreach ($bankLineIds as $bankLineId) {
+            foreach ($ledgerLineIds as $ledgerLineId) {
+                DB::table('bank_statement_lines_matches')->insert([
+                    'bank_statement_line_id' => $bankLineId, 'ledger_line_id' => $ledgerLineId,
+                    'match_group_id' => $groupId, 'match_type' => 'manual', 'journal_entry_id' => null,
+                    'created_at' => $now, 'updated_at' => $now,
+                ]);
+            }
+        }
+
+        return [JournalEntry::query()->findOrFail($entryId), $groupId];
     }
 
     private function bankLine(float $amount): int
