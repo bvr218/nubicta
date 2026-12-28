@@ -20,7 +20,7 @@ const renderingPdf = ref(false);
 const pdfRenderError = ref('');
 const picked = reactive({ bank: [], book: [] });
 const listSearch = reactive({ bank: '', book: '' });
-const concept = reactive(Object.fromEntries((props.summary?.bank_only ?? []).map((l) => [l.id, l.suggest])));
+const concept = reactive({});
 const accountFor = reactive({});
 const accountLabel = reactive({});
 const busy = ref(false);
@@ -34,13 +34,42 @@ const filterRows = (rows, query, fields) => {
         return [value, field === 'amount' ? money(value) : null].some((candidate) => searchText(candidate).includes(term));
     })) : rows;
 };
-const bankOnly = computed(() => filterRows(s.value?.bank_only ?? [], listSearch.bank, ['date', 'description', 'reference', 'branch', 'amount']));
+const bankOnly = computed(() => {
+    const rows = s.value?.bank_only ?? [];
+    const term = searchText(listSearch.bank.trim());
+    if (!term) return rows;
+    return rows.filter((row) => {
+        const conceptText = [
+            props.concepts.find((item) => item.key === concept[row.id])?.label,
+            row.interbank ? `Interbancario - ${row.interbank.bank_name}` : null,
+        ];
+        const selectedAccount = ['other', 'interbank'].includes(concept[row.id]) ? accountLabel[row.id] : null;
+        return [row.date, row.description, row.reference, row.branch, row.amount, money(row.amount), ...conceptText, selectedAccount, row.interbank?.bank_name]
+            .some((value) => searchText(value).includes(term));
+    });
+});
 const bookOnly = computed(() => filterRows(s.value?.book_only ?? [], listSearch.book, ['date', 'document', 'contact', 'amount']));
 const selectedBank = computed(() => (s.value?.bank_only ?? []).filter((l) => picked.bank.includes(l.id)));
 const selectedBook = computed(() => (s.value?.book_only ?? []).filter((l) => picked.book.includes(l.id)));
 const matchDifference = computed(() => Math.round((selectedBank.value.reduce((total, l) => total + l.amount, 0) - selectedBook.value.reduce((total, l) => total + l.amount, 0)) * 100) / 100);
 const canMatch = computed(() => selectedBank.value.length > 0 && selectedBook.value.length > 0 && matchDifference.value === 0);
 const sameAmount = (l) => selectedBank.value.some((bankLine) => Math.abs(bankLine.amount - l.amount) < 0.01);
+const allVisibleSelected = (rows, selected) => rows.length > 0 && rows.every((row) => selected.includes(row.id));
+const toggleVisible = (list, rows, checked) => {
+    const visibleIds = rows.map((row) => row.id);
+    picked[list] = checked
+        ? [...new Set([...picked[list], ...visibleIds])]
+        : picked[list].filter((id) => !visibleIds.includes(id));
+};
+const updatePostingConcept = (line, selectedConcept) => {
+    if (selectedConcept === 'interbank' && line.interbank) {
+        accountFor[line.id] = line.interbank.account_id;
+        accountLabel[line.id] = line.interbank.account_label;
+    } else if (selectedConcept === 'other') {
+        accountFor[line.id] = null;
+        accountLabel[line.id] = '';
+    }
+};
 const TYPES = { auto: 'Automático', manual: 'Manual', created: 'Contabilizado' };
 
 const consult = () => router.get('/bancos/conciliacion', { cuenta: filters.cuenta, corte: filters.corte }, { preserveState: false });
@@ -51,13 +80,27 @@ const match = () => router.post('/bancos/conciliacion/cruzar', { bank_line_ids: 
     onSuccess: () => { picked.bank = []; picked.book = []; },
 });
 const unmatch = (id) => router.post('/bancos/conciliacion/descruzar', { line_id: id }, opts);
-const post = (l) => router.post('/bancos/conciliacion/contabilizar', { line_id: l.id, concept: concept[l.id], account_id: accountFor[l.id] ?? null }, opts);
+const post = (l) => router.post('/bancos/conciliacion/contabilizar', {
+    line_id: l.id,
+    concept: concept[l.id],
+    account_id: accountFor[l.id] ?? null,
+    counterpart_line_id: concept[l.id] === 'interbank' ? l.interbank?.id : null,
+}, opts);
 const removeStatement = async (st) => (await confirmDialog(`¿Eliminar la importación ${st.file_name}?`)) && router.delete(`/bancos/conciliacion/extracto/${st.id}`, { ...opts, onSuccess: consult });
 const isPdfUpload = computed(() => /\.pdf$/i.test(upload.file?.name ?? upload.file_name ?? ''));
 const fileError = computed(() => upload.errors.file || upload.errors.pages || Object.entries(upload.errors).find(([key]) => key.startsWith('pages.'))?.[1] || errors.value.file);
 const diagnosticUrl = computed(() => upload.errors.ai_diagnostic || errors.value.ai_diagnostic);
 watch(() => props.bank, (bank) => { upload.bank_account_id = bank; });
 watch(() => filters.cuenta, consult);
+watch(() => props.summary?.bank_only, (rows) => {
+    for (const line of rows ?? []) {
+        concept[line.id] = line.suggest;
+        if (line.interbank) {
+            accountFor[line.id] = line.interbank.account_id;
+            accountLabel[line.id] = line.interbank.account_label;
+        }
+    }
+}, { immediate: true });
 const onFileChange = (event) => {
     upload.file = event.target.files?.[0] ?? null;
     upload.file_name = '';
@@ -208,7 +251,10 @@ const submitUpload = () => {
             <div class="max-h-[560px] overflow-y-auto">
                 <div class="s-table-wrap">
                     <table class="s-table">
-                        <thead><tr><th></th><th>Fecha</th><th>Descripción</th><th class="text-right">Valor</th><th>Contabilizar como</th><th></th></tr></thead>
+                        <thead><tr>
+                            <th><input type="checkbox" :checked="allVisibleSelected(bankOnly, picked.bank)" aria-label="Seleccionar o deseleccionar todos los movimientos visibles del extracto" @change="toggleVisible('bank', bankOnly, $event.target.checked)" /></th>
+                            <th>Fecha</th><th>Descripción</th><th class="text-right">Valor</th><th>Contabilizar como</th><th></th>
+                        </tr></thead>
                         <tbody>
                             <tr v-for="l in bankOnly" :key="l.id" :class="picked.bank.includes(l.id) && 'bg-[#e0f2fe]'">
                                 <td><input v-model="picked.bank" type="checkbox" :value="l.id" :aria-label="`Seleccionar movimiento del extracto ${l.date} ${l.description}`" /></td>
@@ -216,14 +262,15 @@ const submitUpload = () => {
                                 <td class="max-w-[220px]"><div class="truncate" :title="l.description">{{ l.description }}</div><div class="text-[10.5px] text-muted">{{ l.reference }} {{ l.branch }}</div></td>
                                 <td class="whitespace-nowrap text-right" :class="l.amount < 0 && 'text-[#c62828]'">{{ money(l.amount) }}</td>
                                 <td>
-                                    <select v-model="concept[l.id]" class="s-input h-[26px] w-[150px] text-[11px]">
+                                    <select v-model="concept[l.id]" class="s-input h-[26px] w-[150px] text-[11px]" @change="updatePostingConcept(l, $event.target.value)">
                                         <option v-for="c in concepts" :key="c.key" :value="c.key">{{ c.label }}</option>
+                                        <option v-if="l.interbank" value="interbank">Interbancario - {{ l.interbank.bank_name }}</option>
                                     </select>
-                                    <div v-if="concept[l.id] === 'other'" class="mt-1 w-[180px] text-[11px]">
+                                    <div v-if="concept[l.id] === 'other' || concept[l.id] === 'interbank'" class="mt-1 w-[180px] text-[11px]">
                                         <AccountPicker v-model="accountFor[l.id]" v-model:label="accountLabel[l.id]" />
                                     </div>
                                 </td>
-                                <td><button type="button" class="s-btn s-btn-outline h-[26px] px-2 text-[11px]" :disabled="busy" @click="post(l)">Contabilizar</button></td>
+                                <td><button type="button" class="s-btn s-btn-outline h-[26px] px-2 text-[11px]" :disabled="busy || (concept[l.id] === 'interbank' && !accountFor[l.id])" @click="post(l)">Contabilizar</button></td>
                             </tr>
                             <tr v-if="!bankOnly.length"><td colspan="6" class="py-4 text-center text-muted">{{ listSearch.bank.trim() ? 'No se encontraron movimientos que coincidan.' : 'Todo el extracto está conciliado.' }}</td></tr>
                         </tbody>
@@ -244,7 +291,10 @@ const submitUpload = () => {
             <div class="max-h-[560px] overflow-y-auto">
                 <div class="s-table-wrap">
                     <table class="s-table">
-                        <thead><tr><th></th><th>Fecha</th><th>Comprobante</th><th>Tercero</th><th class="text-right">Valor</th></tr></thead>
+                        <thead><tr>
+                            <th><input type="checkbox" :checked="allVisibleSelected(bookOnly, picked.book)" aria-label="Seleccionar o deseleccionar todos los movimientos visibles de libros" @change="toggleVisible('book', bookOnly, $event.target.checked)" /></th>
+                            <th>Fecha</th><th>Comprobante</th><th>Tercero</th><th class="text-right">Valor</th>
+                        </tr></thead>
                         <tbody>
                             <tr v-for="l in bookOnly" :key="l.id" :class="[picked.book.includes(l.id) && 'bg-[#e0f2fe]', sameAmount(l) && !picked.book.includes(l.id) && 'bg-[#fff8e1]']">
                                 <td><input v-model="picked.book" type="checkbox" :value="l.id" :aria-label="`Seleccionar movimiento de libros ${l.date} ${l.document}`" /></td>

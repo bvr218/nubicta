@@ -40,6 +40,9 @@ class ReconciliationController extends Controller
         });
 
         $summary = $bank ? $this->reconciler->summary($bank, $until) : null;
+        $interbankSuggestions = $bank && $summary
+            ? $this->reconciler->interbankSuggestions($bank, $summary['bank_only'])
+            : [];
         $monthStart = substr($until, 0, 7).'-01';
         $matched = collect();
         if ($bank) {
@@ -76,7 +79,9 @@ class ReconciliationController extends Controller
                 ...collect($summary)->except('bank_only', 'book_only')->all(),
                 'bank_only' => $summary['bank_only']->map(fn ($l) => [
                     'id' => $l->id, 'date' => $l->date, 'description' => $l->description, 'reference' => trim(($l->reference ?? '').' '.($l->document ?? '')),
-                    'branch' => $l->branch, 'amount' => (float) $l->amount, 'suggest' => BankReconciler::suggest($l->description, (float) $l->amount),
+                    'branch' => $l->branch, 'amount' => (float) $l->amount,
+                    'suggest' => isset($interbankSuggestions[$l->id]) ? 'interbank' : BankReconciler::suggest($l->description, (float) $l->amount),
+                    'interbank' => $interbankSuggestions[$l->id] ?? null,
                 ])->values(),
                 'book_only' => $summary['book_only']->map(fn ($l) => [
                     'id' => $l->id, 'date' => $l->date, 'document' => $l->document, 'contact' => trim(($l->identification ?? '').' '.($l->contact_name ?? '')),
@@ -275,13 +280,23 @@ class ReconciliationController extends Controller
 
     public function post(Request $request): RedirectResponse
     {
-        $request->validate(['line_id' => ['required', 'integer'], 'concept' => ['required', 'string']]);
+        $request->validate([
+            'line_id' => ['required', 'integer'],
+            'concept' => ['required', 'string'],
+            'account_id' => ['nullable', 'integer'],
+            'counterpart_line_id' => ['required_if:concept,interbank', 'prohibited_unless:concept,interbank', 'nullable', 'integer', 'exists:bank_statement_lines,id'],
+        ]);
+        $isInterbank = $request->input('concept') === 'interbank';
         $name = null;
-        $response = $this->run(function () use ($request, &$name) {
-            $name = $this->reconciler->post($request->integer('line_id'), $request->input('concept'), $request->integer('account_id') ?: null);
+        $response = $this->run(function () use ($request, &$name, $isInterbank) {
+            $name = $isInterbank
+                ? $this->reconciler->postInterbank($request->integer('line_id'), $request->integer('counterpart_line_id'), $request->integer('account_id') ?: null)
+                : $this->reconciler->post($request->integer('line_id'), $request->input('concept'), $request->integer('account_id') ?: null);
         }, '');
 
-        return $name ? back()->with('success', "Se contabilizó $name y quedó conciliado.") : $response;
+        return $name
+            ? back()->with('success', $isInterbank ? "Se contabilizó $name y quedaron conciliados ambos movimientos." : "Se contabilizó $name y quedó conciliado.")
+            : $response;
     }
 
     public function destroy(int $statement): RedirectResponse

@@ -18,6 +18,7 @@ use RuntimeException;
 class BankReconciler
 {
     public const DAYS = 3;
+    private const INTERBANK_DAYS = 5;
 
     public function __construct(
         private readonly BancolombiaStatementParser $parser,
@@ -183,6 +184,150 @@ class BankReconciler
         });
     }
 
+    /**
+     * @param iterable<object> $lines
+     * @return array<int,array{id:int,bank_id:int,bank_name:string,account_id:int,account_label:string,date:string}>
+     */
+    public function interbankSuggestions(BankAccount $bank, iterable $lines): array
+    {
+        $lines = collect($lines)->values();
+        if ($lines->isEmpty()) {
+            return [];
+        }
+
+        $from = $lines->min('date');
+        $to = $lines->max('date');
+        $candidates = DB::table('bank_statement_lines as s')
+            ->join('bank_accounts as b', 'b.id', '=', 's.bank_account_id')
+            ->join('accounts as a', 'a.id', '=', 'b.account_id')
+            ->where('s.company_id', $bank->company_id)
+            ->where('s.bank_account_id', '!=', $bank->id)
+            ->where('b.active', true)->where('b.kind', '!=', 'caja')
+            ->whereBetween('s.date', [Carbon::parse($from)->subDays(self::INTERBANK_DAYS)->toDateString(), Carbon::parse($to)->addDays(self::INTERBANK_DAYS)->toDateString()])
+            ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('bank_statement_lines_matches as m')
+                ->whereColumn('m.bank_statement_line_id', 's.id'))
+            ->get(['s.id', 's.bank_account_id', 's.date', 's.amount', 'b.name as bank_name', 'b.account_id', 'a.code', 'a.name as account_name']);
+
+        $suggestions = [];
+        foreach ($lines as $line) {
+            $amount = round((float) $line->amount, 2);
+            if ($amount == 0.0) {
+                continue;
+            }
+
+            $best = $candidates->filter(function ($candidate) use ($line, $amount): bool {
+                if (round((float) $candidate->amount, 2) !== -$amount) {
+                    return false;
+                }
+
+                if ($amount < 0) {
+                    return $candidate->amount > 0 && $candidate->date >= $line->date
+                        && $candidate->date <= Carbon::parse($line->date)->addDays(self::INTERBANK_DAYS)->toDateString();
+                }
+
+                return $candidate->amount < 0 && $candidate->date <= $line->date
+                    && $candidate->date >= Carbon::parse($line->date)->subDays(self::INTERBANK_DAYS)->toDateString();
+            })->sortBy(fn ($candidate) => [
+                abs(Carbon::parse($line->date)->diffInDays(Carbon::parse($candidate->date))),
+                $candidate->bank_name,
+                $candidate->id,
+            ])->first();
+
+            if ($best) {
+                $suggestions[$line->id] = [
+                    'id' => (int) $best->id,
+                    'bank_id' => (int) $best->bank_account_id,
+                    'bank_name' => $best->bank_name,
+                    'account_id' => (int) $best->account_id,
+                    'account_label' => $best->code.' - '.$best->account_name,
+                    'date' => $best->date,
+                ];
+            }
+        }
+
+        return $suggestions;
+    }
+
+    /** Contabiliza una transferencia entre dos extractos y concilia ambos renglones con el mismo comprobante. */
+    public function postInterbank(int $lineId, int $counterpartLineId, ?int $accountId = null): string
+    {
+        return DB::transaction(function () use ($lineId, $counterpartLineId, $accountId): string {
+            if ($lineId === $counterpartLineId) {
+                throw new RuntimeException('Selecciona dos movimientos de bancos diferentes.');
+            }
+
+            $lines = DB::table('bank_statement_lines')->whereIn('id', [$lineId, $counterpartLineId])
+                ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            if ($lines->count() !== 2) {
+                throw new RuntimeException('Uno o ambos movimientos del extracto ya no están disponibles.');
+            }
+            if (DB::table('bank_statement_lines_matches')->whereIn('bank_statement_line_id', [$lineId, $counterpartLineId])->exists()) {
+                throw new RuntimeException('Uno o ambos movimientos ya están conciliados.');
+            }
+
+            $banks = BankAccount::query()->whereIn('id', $lines->pluck('bank_account_id'))->lockForUpdate()->get()->keyBy('id');
+            if ($banks->count() !== 2 || $banks->pluck('company_id')->unique()->count() !== 1
+                || (int) $banks->pluck('company_id')->first() !== (int) $lines->pluck('company_id')->first()) {
+                throw new RuntimeException('Los movimientos no pertenecen a dos bancos de la misma empresa.');
+            }
+            if ($banks->contains(fn ($bank) => ! $bank->active || $bank->kind === 'caja')) {
+                throw new RuntimeException('Los movimientos deben pertenecer a bancos activos.');
+            }
+            $first = $lines->get($lineId);
+            $second = $lines->get($counterpartLineId);
+            if ($first->bank_account_id === $second->bank_account_id) {
+                throw new RuntimeException('Los movimientos deben pertenecer a bancos diferentes.');
+            }
+
+            $firstAmount = round((float) $first->amount, 2);
+            $secondAmount = round((float) $second->amount, 2);
+            if ($firstAmount == 0.0 || $firstAmount !== -$secondAmount) {
+                throw new RuntimeException('Los movimientos interbancarios deben tener el mismo valor y signo contrario.');
+            }
+            $senderLine = $firstAmount < 0 ? $first : $second;
+            $receiverLine = $firstAmount > 0 ? $first : $second;
+            if ($receiverLine->date < $senderLine->date
+                || $receiverLine->date > Carbon::parse($senderLine->date)->addDays(self::INTERBANK_DAYS)->toDateString()) {
+                throw new RuntimeException('La fecha del movimiento que recibe debe estar entre la fecha de envío y los '.self::INTERBANK_DAYS.' días siguientes.');
+            }
+
+            $senderBank = $banks->get($senderLine->bank_account_id);
+            $receiverBank = $banks->get($receiverLine->bank_account_id);
+            $counterpartBank = $banks->get($second->bank_account_id);
+            if ($accountId !== null && $accountId !== (int) $counterpartBank->account_id) {
+                throw new RuntimeException('La cuenta contable seleccionada no corresponde al otro banco.');
+            }
+
+            $contact = Contact::query()->where('identification', config('accounting.bank_contact'))->value('id');
+            $amount = abs($firstAmount);
+            $type = app(Numbering::class)->journalType('1', 'Comprobante contable');
+            $je = app(JournalRegistrar::class)->journal([
+                'document_type' => $type->id,
+                'date' => $senderLine->date,
+                'observations' => 'Conciliación interbancaria '.$senderBank->name.' a '.$receiverBank->name,
+                'items' => [
+                    ['account_id' => $receiverBank->account_id, 'contact_id' => $contact, 'description' => 'Interbancario - '.$senderBank->name, 'debit' => $amount, 'credit' => 0],
+                    ['account_id' => $senderBank->account_id, 'contact_id' => $contact, 'description' => 'Interbancario - '.$receiverBank->name, 'debit' => 0, 'credit' => $amount],
+                ],
+            ]);
+
+            $ledgerLines = DB::table('ledger_lines')->where('company_id', $senderBank->company_id)->where('document', $je->name)
+                ->get(['id', 'account_id', 'debit', 'credit']);
+            $groupId = (string) Str::uuid();
+            foreach ([$first, $second] as $line) {
+                $expected = round((float) $line->amount, 2);
+                $ledgerLine = $ledgerLines->first(fn ($ledger) => (int) $ledger->account_id === (int) $banks->get($line->bank_account_id)->account_id
+                    && round((float) $ledger->debit - (float) $ledger->credit, 2) === $expected);
+                if (! $ledgerLine) {
+                    throw new RuntimeException('No fue posible encontrar el movimiento bancario contabilizado.');
+                }
+                $this->createMatch((int) $line->id, (int) $ledgerLine->id, 'interbank', $je->id, $groupId);
+            }
+
+            return $je->name;
+        });
+    }
+
     public function unmatch(int $lineId): void
     {
         DB::transaction(function () use ($lineId): void {
@@ -257,12 +402,12 @@ class BankReconciler
             ->pluck('ledger_line_id')->flip()->map(fn () => true)->all();
     }
 
-    private function createMatch(int $bankLineId, int $ledgerLineId, string $type, ?int $journalEntryId = null): void
+    private function createMatch(int $bankLineId, int $ledgerLineId, string $type, ?int $journalEntryId = null, ?string $matchGroupId = null): void
     {
         DB::table('bank_statement_lines_matches')->insert([
             'bank_statement_line_id' => $bankLineId,
             'ledger_line_id' => $ledgerLineId,
-            'match_group_id' => (string) Str::uuid(),
+            'match_group_id' => $matchGroupId ?? (string) Str::uuid(),
             'match_type' => $type,
             'journal_entry_id' => $journalEntryId,
             'created_at' => now(),

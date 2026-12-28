@@ -133,31 +133,75 @@ class BankReconciliationMatchesTest extends TestCase
         return [JournalEntry::query()->findOrFail($entryId), $groupId];
     }
 
-    private function bankLine(float $amount): int
+    public function test_suggests_unmatched_interbank_lines_across_months_within_five_calendar_days(): void
     {
+        $otherBank = $this->otherBank('Davivienda', '111006');
+        $sent = $this->bankLine(-3000000, '2026-12-30');
+        $received = $this->bankLine(3000000, '2027-01-04', $otherBank);
+        $this->bankLine(3000000, '2027-01-05', $otherBank);
+        $matched = $this->bankLine(3000000, '2027-01-02', $otherBank);
+        $tooLateSent = $this->bankLine(-500000, '2026-12-30');
+        $this->bankLine(500000, '2027-01-05', $otherBank);
+        $ledgerLine = $this->ledgerLine(3000000, $otherBank);
+        DB::table('bank_statement_lines_matches')->insert([
+            'bank_statement_line_id' => $matched, 'ledger_line_id' => $ledgerLine,
+            'match_group_id' => (string) \Illuminate\Support\Str::uuid(), 'match_type' => 'manual',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $reconciler = app(BankReconciler::class);
+        $sentSuggestions = $reconciler->interbankSuggestions($this->bank, DB::table('bank_statement_lines')->whereIn('id', [$sent, $tooLateSent])->get());
+        $receivedSuggestion = $reconciler->interbankSuggestions($otherBank, DB::table('bank_statement_lines')->where('id', $received)->get());
+
+        $this->assertSame($received, $sentSuggestions[$sent]['id']);
+        $this->assertSame('Davivienda', $sentSuggestions[$sent]['bank_name']);
+        $this->assertSame($otherBank->account_id, $sentSuggestions[$sent]['account_id']);
+        $this->assertArrayNotHasKey($tooLateSent, $sentSuggestions);
+        $this->assertSame($this->bank->id, $receivedSuggestion[$received]['bank_id']);
+    }
+
+    private function bankLine(float $amount, string $date = '2026-12-01', ?BankAccount $bank = null): int
+    {
+        $bank ??= $this->bank;
         $statementId = DB::table('bank_statements')->insertGetId([
-            'company_id' => $this->company->id, 'bank_account_id' => $this->bank->id,
+            'company_id' => $this->company->id, 'bank_account_id' => $bank->id,
             'file_name' => 'extracto.csv', 'created_at' => now(), 'updated_at' => now(),
         ]);
         static $number = 0;
         $number++;
 
         return DB::table('bank_statement_lines')->insertGetId([
-            'bank_statement_id' => $statementId, 'company_id' => $this->company->id, 'bank_account_id' => $this->bank->id,
-            'date' => '2026-12-01', 'description' => 'Movimiento de prueba', 'amount' => $amount,
+            'bank_statement_id' => $statementId, 'company_id' => $this->company->id, 'bank_account_id' => $bank->id,
+            'date' => $date, 'description' => 'Movimiento de prueba', 'amount' => $amount,
             'fingerprint' => sha1((string) $number), 'created_at' => now(), 'updated_at' => now(),
         ]);
     }
 
-    private function ledgerLine(float $amount): int
+    private function ledgerLine(float $amount, ?BankAccount $bank = null): int
     {
+        $bank ??= $this->bank;
         static $number = 0;
         $number++;
 
         return DB::table('ledger_lines')->insertGetId([
             'company_id' => $this->company->id, 'date' => '2026-12-01', 'account_code' => '111005',
-            'account_id' => $this->bank->account_id, 'document' => 'CC-1-'.$number, 'document_type' => 'CC',
+            'account_id' => $bank->account_id, 'document' => 'CC-1-'.$number, 'document_type' => 'CC',
             'debit' => $amount, 'credit' => 0, 'created_at' => now(), 'updated_at' => now(),
         ]);
+    }
+
+    private function otherBank(string $name, string $code): BankAccount
+    {
+        $accountId = DB::table('accounts')->insertGetId([
+            'company_id' => $this->company->id, 'code' => $code, 'name' => $name,
+            'level' => 5, 'nature' => 'debito', 'category' => 'Caja - Bancos',
+            'transactional' => true, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $bankId = DB::table('bank_accounts')->insertGetId([
+            'company_id' => $this->company->id, 'account_id' => $accountId, 'name' => $name,
+            'kind' => 'banco', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        return BankAccount::query()->findOrFail($bankId);
     }
 }
