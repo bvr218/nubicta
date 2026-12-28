@@ -41,10 +41,30 @@ class ReconciliationController extends Controller
 
         $summary = $bank ? $this->reconciler->summary($bank, $until) : null;
         $monthStart = substr($until, 0, 7).'-01';
-        $matched = $bank ? DB::table('bank_statement_lines as s')->leftJoin('ledger_lines as l', 'l.id', '=', 's.ledger_line_id')
-            ->where('s.bank_account_id', $bank->id)->whereNotNull('s.ledger_line_id')->whereBetween('s.date', [$monthStart, $until])
-            ->orderByDesc('s.date')->orderByDesc('s.id')->limit(300)
-            ->get(['s.id', 's.date', 's.description', 's.amount', 's.match_type', 'l.document', 'l.date as book_date', 'l.contact_name']) : collect();
+        $matched = collect();
+        if ($bank) {
+            $matchedIds = DB::table('bank_statement_lines as s')
+                ->where('s.bank_account_id', $bank->id)->whereBetween('s.date', [$monthStart, $until])
+                ->whereExists(fn ($query) => $query->selectRaw('1')->from('bank_statement_lines_matches as m')
+                    ->whereColumn('m.bank_statement_line_id', 's.id')->whereNotNull('m.ledger_line_id'))
+                ->orderByDesc('s.date')->orderByDesc('s.id')->limit(300)->pluck('s.id');
+            $matched = DB::table('bank_statement_lines_matches as m')
+                ->join('bank_statement_lines as s', 's.id', '=', 'm.bank_statement_line_id')
+                ->leftJoin('ledger_lines as l', 'l.id', '=', 'm.ledger_line_id')
+                ->whereIn('s.id', $matchedIds)->whereNotNull('m.ledger_line_id')
+                ->orderByDesc('s.date')->orderByDesc('s.id')
+                ->get(['s.id', 's.date', 's.description', 's.amount', 'm.match_type', 'l.document', 'l.date as book_date', 'l.contact_name'])
+                ->groupBy('id')->map(fn ($group) => [
+                    'id' => $group->first()->id,
+                    'date' => $group->first()->date,
+                    'description' => $group->first()->description,
+                    'amount' => (float) $group->first()->amount,
+                    'match_type' => $group->first()->match_type,
+                    'document' => $group->pluck('document')->filter()->unique()->implode(', '),
+                    'book_date' => $group->pluck('book_date')->filter()->unique()->implode(', '),
+                    'contact_name' => $group->pluck('contact_name')->filter()->unique()->implode(', '),
+                ])->values();
+        }
 
         return Inertia::render('Banks/Reconciliation', [
             'tabs' => DashboardController::tabs('bancos', 'Conciliación bancaria'),
@@ -63,7 +83,7 @@ class ReconciliationController extends Controller
                     'amount' => round((float) $l->debit - (float) $l->credit, 2),
                 ])->values(),
             ] : null,
-            'matched' => $matched->map(fn ($m) => [...(array) $m, 'amount' => (float) $m->amount])->values(),
+            'matched' => $matched->map(fn ($m) => [...$m, 'amount' => (float) $m['amount']])->values(),
             'statements' => $bank ? DB::table('bank_statements')->where('bank_account_id', $bank->id)->orderByDesc('id')->limit(12)
                 ->get(['id', 'file_name', 'format', 'period_from', 'period_to', 'lines_count', 'opening_balance', 'closing_balance', 'ai_diagnostic_id', 'created_at'])
                 ->map(fn ($statement) => [
@@ -238,9 +258,14 @@ class ReconciliationController extends Controller
 
     public function match(Request $request): RedirectResponse
     {
-        $request->validate(['line_id' => ['required', 'integer'], 'ledger_line_id' => ['required', 'integer']]);
+        $request->validate([
+            'bank_line_ids' => ['required', 'array', 'min:1'],
+            'bank_line_ids.*' => ['required', 'integer', 'distinct', 'exists:bank_statement_lines,id'],
+            'ledger_line_ids' => ['required', 'array', 'min:1'],
+            'ledger_line_ids.*' => ['required', 'integer', 'distinct', 'exists:ledger_lines,id'],
+        ]);
 
-        return $this->run(fn () => $this->reconciler->match($request->integer('line_id'), $request->integer('ledger_line_id')), 'Movimiento conciliado.');
+        return $this->run(fn () => $this->reconciler->match($request->input('bank_line_ids'), $request->input('ledger_line_ids')), 'Movimientos conciliados.');
     }
 
     public function unmatch(Request $request): RedirectResponse

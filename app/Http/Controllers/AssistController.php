@@ -215,7 +215,8 @@ class AssistController extends Controller
         }
         if ($user->can('bancos.ver')) {
             $pending = DB::table('bank_statement_lines as s')->join('bank_accounts as b', 'b.id', '=', 's.bank_account_id')
-                ->where('b.company_id', $c)->whereNull('s.ledger_line_id')->count();
+                ->where('b.company_id', $c)->whereNotExists(fn ($query) => $query->selectRaw('1')->from('bank_statement_lines_matches as m')
+                    ->whereColumn('m.bank_statement_line_id', 's.id')->whereNotNull('m.ledger_line_id'))->count();
             $add($pending > 0, 'scale-balanced', 'info', 'Conciliación bancaria', "$pending movimientos del extracto sin conciliar", '/bancos/conciliacion');
         }
 

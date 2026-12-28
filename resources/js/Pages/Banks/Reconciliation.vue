@@ -18,16 +18,14 @@ const pdfInstructionsOpen = ref(false);
 const additionalInstructions = ref('');
 const renderingPdf = ref(false);
 const pdfRenderError = ref('');
-const picked = reactive({ bank: null, book: null });
+const picked = reactive({ bank: [], book: [] });
 const listSearch = reactive({ bank: '', book: '' });
 const concept = reactive(Object.fromEntries((props.summary?.bank_only ?? []).map((l) => [l.id, l.suggest])));
 const accountFor = reactive({});
 const accountLabel = reactive({});
 const busy = ref(false);
-const s = props.summary;
+const s = computed(() => props.summary);
 
-const bankPick = computed(() => s?.bank_only.find((l) => l.id === picked.bank));
-const bookPick = computed(() => s?.book_only.find((l) => l.id === picked.book));
 const searchText = (value) => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const filterRows = (rows, query, fields) => {
     const term = searchText(query.trim());
@@ -36,16 +34,22 @@ const filterRows = (rows, query, fields) => {
         return [value, field === 'amount' ? money(value) : null].some((candidate) => searchText(candidate).includes(term));
     })) : rows;
 };
-const bankOnly = computed(() => filterRows(s?.bank_only ?? [], listSearch.bank, ['date', 'description', 'reference', 'branch', 'amount']));
-const bookOnly = computed(() => filterRows(s?.book_only ?? [], listSearch.book, ['date', 'document', 'contact', 'amount']));
-const canMatch = computed(() => bankPick.value && bookPick.value && Math.abs(bankPick.value.amount - bookPick.value.amount) < 0.01);
-const sameAmount = (l) => bankPick.value && Math.abs(bankPick.value.amount - l.amount) < 0.01;
+const bankOnly = computed(() => filterRows(s.value?.bank_only ?? [], listSearch.bank, ['date', 'description', 'reference', 'branch', 'amount']));
+const bookOnly = computed(() => filterRows(s.value?.book_only ?? [], listSearch.book, ['date', 'document', 'contact', 'amount']));
+const selectedBank = computed(() => (s.value?.bank_only ?? []).filter((l) => picked.bank.includes(l.id)));
+const selectedBook = computed(() => (s.value?.book_only ?? []).filter((l) => picked.book.includes(l.id)));
+const matchDifference = computed(() => Math.round((selectedBank.value.reduce((total, l) => total + l.amount, 0) - selectedBook.value.reduce((total, l) => total + l.amount, 0)) * 100) / 100);
+const canMatch = computed(() => selectedBank.value.length > 0 && selectedBook.value.length > 0 && matchDifference.value === 0);
+const sameAmount = (l) => selectedBank.value.some((bankLine) => Math.abs(bankLine.amount - l.amount) < 0.01);
 const TYPES = { auto: 'Automático', manual: 'Manual', created: 'Contabilizado' };
 
 const consult = () => router.get('/bancos/conciliacion', { cuenta: filters.cuenta, corte: filters.corte }, { preserveState: false });
 const opts = { preserveScroll: true, onStart: () => (busy.value = true), onFinish: () => (busy.value = false) };
 const auto = () => router.post('/bancos/conciliacion/auto', { bank_account_id: props.bank }, opts);
-const match = () => router.post('/bancos/conciliacion/cruzar', { line_id: picked.bank, ledger_line_id: picked.book }, opts);
+const match = () => router.post('/bancos/conciliacion/cruzar', { bank_line_ids: picked.bank, ledger_line_ids: picked.book }, {
+    ...opts,
+    onSuccess: () => { picked.bank = []; picked.book = []; },
+});
 const unmatch = (id) => router.post('/bancos/conciliacion/descruzar', { line_id: id }, opts);
 const post = (l) => router.post('/bancos/conciliacion/contabilizar', { line_id: l.id, concept: concept[l.id], account_id: accountFor[l.id] ?? null }, opts);
 const removeStatement = async (st) => (await confirmDialog(`¿Eliminar la importación ${st.file_name}?`)) && router.delete(`/bancos/conciliacion/extracto/${st.id}`, { ...opts, onSuccess: consult });
@@ -53,6 +57,7 @@ const isPdfUpload = computed(() => /\.pdf$/i.test(upload.file?.name ?? upload.fi
 const fileError = computed(() => upload.errors.file || upload.errors.pages || Object.entries(upload.errors).find(([key]) => key.startsWith('pages.'))?.[1] || errors.value.file);
 const diagnosticUrl = computed(() => upload.errors.ai_diagnostic || errors.value.ai_diagnostic);
 watch(() => props.bank, (bank) => { upload.bank_account_id = bank; });
+watch(() => filters.cuenta, consult);
 const onFileChange = (event) => {
     upload.file = event.target.files?.[0] ?? null;
     upload.file_name = '';
@@ -184,11 +189,16 @@ const submitUpload = () => {
 
     <div v-if="s" class="mt-[14px] grid gap-[14px] xl:grid-cols-2 [&>*]:min-w-0">
         <section class="s-card">
-            <div class="flex items-center justify-between px-4 pt-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 px-4 pt-3">
                 <h3 class="text-[13px] font-bold">En el extracto y no en libros ({{ bankOnly.length }})</h3>
-                <button type="button" class="s-btn s-btn-primary h-[28px]" :disabled="!canMatch || busy" @click="match"><Icon icon="link" /> Cruzar seleccionados</button>
+                <div class="flex flex-wrap items-center justify-end gap-2">
+                    <span v-if="selectedBank.length && selectedBook.length" class="text-[11px]" :class="matchDifference === 0 ? 'text-[#2e7d32]' : 'text-[#c62828]'" role="status">
+                        Diferencia: {{ money(matchDifference) }}
+                    </span>
+                    <button type="button" class="s-btn s-btn-primary h-[28px]" :disabled="!canMatch || busy" @click="match"><Icon icon="link" /> Cruzar seleccionados ({{ picked.bank.length }} + {{ picked.book.length }})</button>
+                </div>
             </div>
-            <p class="px-4 text-[11px] text-muted">Selecciona una partida aquí y su registro contable a la derecha para cruzarlos, o contabilízala (4x1000, cuota de manejo, intereses...).</p>
+            <p class="px-4 text-[11px] text-muted">Selecciona una o varias partidas aquí y sus registros contables a la derecha; los valores deben coincidir para cruzarlos. También puedes contabilizar una partida (4x1000, cuota de manejo, intereses...).</p>
             <label class="relative mx-4 mb-3 mt-2 block max-w-[360px]">
                 <span class="sr-only">Filtrar movimientos del extracto</span>
                 <Icon icon="magnifying-glass" class="absolute left-3 top-[10px] text-muted" />
@@ -200,8 +210,8 @@ const submitUpload = () => {
                     <table class="s-table">
                         <thead><tr><th></th><th>Fecha</th><th>Descripción</th><th class="text-right">Valor</th><th>Contabilizar como</th><th></th></tr></thead>
                         <tbody>
-                            <tr v-for="l in bankOnly" :key="l.id" :class="picked.bank === l.id && 'bg-[#e0f2fe]'">
-                                <td><input v-model="picked.bank" type="radio" :value="l.id" /></td>
+                            <tr v-for="l in bankOnly" :key="l.id" :class="picked.bank.includes(l.id) && 'bg-[#e0f2fe]'">
+                                <td><input v-model="picked.bank" type="checkbox" :value="l.id" :aria-label="`Seleccionar movimiento del extracto ${l.date} ${l.description}`" /></td>
                                 <td class="whitespace-nowrap">{{ l.date }}</td>
                                 <td class="max-w-[220px]"><div class="truncate" :title="l.description">{{ l.description }}</div><div class="text-[10.5px] text-muted">{{ l.reference }} {{ l.branch }}</div></td>
                                 <td class="whitespace-nowrap text-right" :class="l.amount < 0 && 'text-[#c62828]'">{{ money(l.amount) }}</td>
@@ -224,7 +234,7 @@ const submitUpload = () => {
 
         <section class="s-card">
             <h3 class="px-4 pt-3 text-[13px] font-bold">En libros y no en el extracto ({{ bookOnly.length }})</h3>
-            <p class="px-4 text-[11px] text-muted">Cheques o pagos aún no cobrados y consignaciones en tránsito. Se resaltan los que tienen el mismo valor de la partida seleccionada.</p>
+            <p class="px-4 text-[11px] text-muted">Cheques o pagos aún no cobrados y consignaciones en tránsito. Se resaltan los que tienen el mismo valor que alguna partida seleccionada.</p>
             <label class="relative mx-4 mb-3 mt-2 block max-w-[360px]">
                 <span class="sr-only">Filtrar movimientos de libros</span>
                 <Icon icon="magnifying-glass" class="absolute left-3 top-[10px] text-muted" />
@@ -236,8 +246,8 @@ const submitUpload = () => {
                     <table class="s-table">
                         <thead><tr><th></th><th>Fecha</th><th>Comprobante</th><th>Tercero</th><th class="text-right">Valor</th></tr></thead>
                         <tbody>
-                            <tr v-for="l in bookOnly" :key="l.id" :class="[picked.book === l.id && 'bg-[#e0f2fe]', sameAmount(l) && picked.book !== l.id && 'bg-[#fff8e1]']">
-                                <td><input v-model="picked.book" type="radio" :value="l.id" /></td>
+                            <tr v-for="l in bookOnly" :key="l.id" :class="[picked.book.includes(l.id) && 'bg-[#e0f2fe]', sameAmount(l) && !picked.book.includes(l.id) && 'bg-[#fff8e1]']">
+                                <td><input v-model="picked.book" type="checkbox" :value="l.id" :aria-label="`Seleccionar movimiento de libros ${l.date} ${l.document}`" /></td>
                                 <td class="whitespace-nowrap">{{ l.date }}</td>
                                 <td class="whitespace-nowrap">{{ l.document }}</td>
                                 <td class="max-w-[200px] truncate" :title="l.contact">{{ l.contact }}</td>

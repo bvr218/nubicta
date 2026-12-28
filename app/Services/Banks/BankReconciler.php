@@ -11,6 +11,7 @@ use App\Services\Documents\Numbering;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 /** Conciliacion bancaria: importa el extracto, cruza contra el auxiliar de la cuenta y contabiliza las partidas del banco. */
@@ -80,65 +81,123 @@ class BankReconciler
     /** Cruza por valor exacto y fecha (+/- 3 dias), prefiriendo la fecha mas cercana y luego el documento con el mismo numero. */
     public function autoMatch(BankAccount $bank, string $from, string $to): int
     {
-        $lines = DB::table('bank_statement_lines')->where('bank_account_id', $bank->id)->whereNull('ledger_line_id')
-            ->whereBetween('date', [$from, $to])->orderBy('date')->orderBy('id')->get();
-        if ($lines->isEmpty()) {
-            return 0;
-        }
-        $taken = $this->matchedLedgerIds($bank);
-        $candidates = DB::table('ledger_lines')->where('company_id', $bank->company_id)->where('account_id', $bank->account_id)
-            ->whereBetween('date', [Carbon::parse($from)->subDays(self::DAYS)->toDateString(), Carbon::parse($to)->addDays(self::DAYS)->toDateString()])
-            ->get(['id', 'date', 'document', 'debit', 'credit'])
-            ->reject(fn ($c) => isset($taken[$c->id]))
-            ->groupBy(fn ($c) => number_format((float) $c->debit - (float) $c->credit, 2, '.', ''));
-
-        $count = 0;
-        foreach ($lines as $l) {
-            $key = number_format((float) $l->amount, 2, '.', '');
-            $pool = $candidates->get($key);
-            if (! $pool || $pool->isEmpty()) {
-                continue;
+        return DB::transaction(function () use ($bank, $from, $to): int {
+            $lines = DB::table('bank_statement_lines')->where('bank_account_id', $bank->id)
+                ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('bank_statement_lines_matches as m')
+                    ->whereColumn('m.bank_statement_line_id', 'bank_statement_lines.id')->whereNotNull('m.ledger_line_id'))
+                ->whereBetween('date', [$from, $to])->orderBy('date')->orderBy('id')->lockForUpdate()->get();
+            if ($lines->isEmpty()) {
+                return 0;
             }
-            $best = $pool->map(fn ($c) => [$c, abs(Carbon::parse($c->date)->diffInDays(Carbon::parse($l->date)))])
-                ->filter(fn ($p) => $p[1] <= self::DAYS)
-                ->sortBy(fn ($p) => $p[1] * 10 + ($l->document && str_ends_with((string) $p[0]->document, '-'.$l->document) ? 0 : 1))
-                ->first();
-            if (! $best) {
-                continue;
-            }
-            DB::table('bank_statement_lines')->where('id', $l->id)->update(['ledger_line_id' => $best[0]->id, 'match_type' => 'auto', 'updated_at' => now()]);
-            $candidates->put($key, $pool->reject(fn ($c) => $c->id === $best[0]->id)->values());
-            $count++;
-        }
 
-        return $count;
+            $taken = $this->matchedLedgerIds($bank);
+            $candidates = DB::table('ledger_lines')->where('company_id', $bank->company_id)->where('account_id', $bank->account_id)
+                ->whereBetween('date', [Carbon::parse($from)->subDays(self::DAYS)->toDateString(), Carbon::parse($to)->addDays(self::DAYS)->toDateString()])
+                ->lockForUpdate()->get(['id', 'date', 'document', 'debit', 'credit'])
+                ->reject(fn ($c) => isset($taken[$c->id]))
+                ->groupBy(fn ($c) => number_format((float) $c->debit - (float) $c->credit, 2, '.', ''));
+
+            $count = 0;
+            foreach ($lines as $l) {
+                $key = number_format((float) $l->amount, 2, '.', '');
+                $pool = $candidates->get($key);
+                if (! $pool || $pool->isEmpty()) {
+                    continue;
+                }
+                $best = $pool->map(fn ($c) => [$c, abs(Carbon::parse($c->date)->diffInDays(Carbon::parse($l->date)))])
+                    ->filter(fn ($p) => $p[1] <= self::DAYS)
+                    ->sortBy(fn ($p) => $p[1] * 10 + ($l->document && str_ends_with((string) $p[0]->document, '-'.$l->document) ? 0 : 1))
+                    ->first();
+                if (! $best) {
+                    continue;
+                }
+                $this->createMatch($l->id, $best[0]->id, 'auto');
+                $candidates->put($key, $pool->reject(fn ($c) => $c->id === $best[0]->id)->values());
+                $count++;
+            }
+
+            return $count;
+        });
     }
 
-    public function match(int $lineId, int $ledgerLineId): void
+    /**
+     * @param list<int> $bankLineIds
+     * @param list<int> $ledgerLineIds
+     */
+    public function match(array $bankLineIds, array $ledgerLineIds): void
     {
-        $line = DB::table('bank_statement_lines')->find($lineId) ?? throw new RuntimeException('Movimiento del extracto no encontrado.');
-        $bank = BankAccount::query()->findOrFail($line->bank_account_id);
-        $ledger = DB::table('ledger_lines')->where('id', $ledgerLineId)->where('company_id', $bank->company_id)->where('account_id', $bank->account_id)->first()
-            ?? throw new RuntimeException('El movimiento contable no es de esta cuenta bancaria.');
-        if (isset($this->matchedLedgerIds($bank)[$ledger->id])) {
-            throw new RuntimeException('Ese movimiento contable ya está conciliado con otra partida.');
+        $bankLineIds = array_values(array_unique($bankLineIds));
+        $ledgerLineIds = array_values(array_unique($ledgerLineIds));
+
+        if (! $bankLineIds || ! $ledgerLineIds) {
+            throw new RuntimeException('Selecciona al menos un movimiento de cada lista.');
         }
-        if (abs(((float) $ledger->debit - (float) $ledger->credit) - (float) $line->amount) > 0.009) {
-            throw new RuntimeException('Los valores no coinciden: extracto '.number_format((float) $line->amount, 2).' vs libros '.number_format((float) $ledger->debit - (float) $ledger->credit, 2).'.');
-        }
-        DB::table('bank_statement_lines')->where('id', $lineId)->update(['ledger_line_id' => $ledger->id, 'match_type' => 'manual', 'updated_at' => now()]);
+
+        DB::transaction(function () use ($bankLineIds, $ledgerLineIds): void {
+            $bankLines = DB::table('bank_statement_lines')->whereIn('id', $bankLineIds)->lockForUpdate()->get();
+            if ($bankLines->count() !== count($bankLineIds)) {
+                throw new RuntimeException('Uno o más movimientos del extracto ya no están disponibles.');
+            }
+            if ($bankLines->pluck('bank_account_id')->unique()->count() !== 1) {
+                throw new RuntimeException('Selecciona movimientos de una sola cuenta bancaria.');
+            }
+            if (DB::table('bank_statement_lines_matches')->whereIn('bank_statement_line_id', $bankLineIds)->exists()) {
+                throw new RuntimeException('Uno o más movimientos del extracto ya están conciliados.');
+            }
+
+            $bank = BankAccount::query()->findOrFail($bankLines->first()->bank_account_id);
+            $ledgerLines = DB::table('ledger_lines')->whereIn('id', $ledgerLineIds)
+                ->where('company_id', $bank->company_id)->where('account_id', $bank->account_id)
+                ->lockForUpdate()->get();
+            if ($ledgerLines->count() !== count($ledgerLineIds)) {
+                throw new RuntimeException('Uno o más movimientos contables no pertenecen a esta cuenta bancaria.');
+            }
+            if (DB::table('bank_statement_lines_matches')->whereIn('ledger_line_id', $ledgerLineIds)->exists()) {
+                throw new RuntimeException('Uno o más movimientos contables ya están conciliados.');
+            }
+
+            $bankTotal = round((float) $bankLines->sum('amount'), 2);
+            $ledgerTotal = round((float) $ledgerLines->sum(fn ($line) => (float) $line->debit - (float) $line->credit), 2);
+            $difference = round($bankTotal - $ledgerTotal, 2);
+            if ($difference !== 0.0) {
+                throw new RuntimeException('Los valores seleccionados no coinciden. Diferencia: '.number_format($difference, 2, '.', ',').'.');
+            }
+
+            $groupId = (string) Str::uuid();
+            $now = now();
+            $matches = [];
+            foreach ($bankLines as $bankLine) {
+                foreach ($ledgerLines as $ledgerLine) {
+                    $matches[] = [
+                        'bank_statement_line_id' => $bankLine->id,
+                        'ledger_line_id' => $ledgerLine->id,
+                        'match_group_id' => $groupId,
+                        'match_type' => 'manual',
+                        'journal_entry_id' => null,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ];
+                }
+            }
+            DB::table('bank_statement_lines_matches')->insert($matches);
+        });
     }
 
     public function unmatch(int $lineId): void
     {
-        DB::table('bank_statement_lines')->where('id', $lineId)->update(['ledger_line_id' => null, 'match_type' => null, 'updated_at' => now()]);
+        DB::transaction(function () use ($lineId): void {
+            $match = DB::table('bank_statement_lines_matches')->where('bank_statement_line_id', $lineId)->lockForUpdate()->first();
+            if ($match) {
+                DB::table('bank_statement_lines_matches')->where('match_group_id', $match->match_group_id)->delete();
+            }
+        });
     }
 
     /** Contabiliza una partida del extracto que no esta en libros (4x1000, cuota de manejo, intereses...) y la deja conciliada. */
     public function post(int $lineId, string $concept, ?int $accountId = null, ?int $contactId = null): string
     {
         $line = DB::table('bank_statement_lines')->find($lineId) ?? throw new RuntimeException('Movimiento del extracto no encontrado.');
-        if ($line->ledger_line_id) {
+        if (DB::table('bank_statement_lines_matches')->where('bank_statement_line_id', $line->id)->whereNotNull('ledger_line_id')->exists()) {
             throw new RuntimeException('El movimiento ya está conciliado.');
         }
         $bank = BankAccount::query()->findOrFail($line->bank_account_id);
@@ -162,7 +221,10 @@ class BankReconciler
                 ],
             ]);
             $ledgerId = DB::table('ledger_lines')->where('company_id', $bank->company_id)->where('document', $je->name)->where('account_id', $bank->account_id)->value('id');
-            DB::table('bank_statement_lines')->where('id', $line->id)->update(['ledger_line_id' => $ledgerId, 'match_type' => 'created', 'journal_entry_id' => $je->id, 'updated_at' => now()]);
+            if (! $ledgerId) {
+                throw new RuntimeException('No fue posible encontrar el movimiento bancario contabilizado.');
+            }
+            $this->createMatch($line->id, (int) $ledgerId, 'created', $je->id);
 
             return $je->name;
         });
@@ -190,8 +252,22 @@ class BankReconciler
     /** @return array<int,true> */
     private function matchedLedgerIds(BankAccount $bank): array
     {
-        return DB::table('bank_statement_lines')->where('bank_account_id', $bank->id)->whereNotNull('ledger_line_id')
+        return DB::table('bank_statement_lines_matches as m')->join('bank_statement_lines as s', 's.id', '=', 'm.bank_statement_line_id')
+            ->where('s.bank_account_id', $bank->id)->whereNotNull('m.ledger_line_id')
             ->pluck('ledger_line_id')->flip()->map(fn () => true)->all();
+    }
+
+    private function createMatch(int $bankLineId, int $ledgerLineId, string $type, ?int $journalEntryId = null): void
+    {
+        DB::table('bank_statement_lines_matches')->insert([
+            'bank_statement_line_id' => $bankLineId,
+            'ledger_line_id' => $ledgerLineId,
+            'match_group_id' => (string) Str::uuid(),
+            'match_type' => $type,
+            'journal_entry_id' => $journalEntryId,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
     }
 
     /** Resumen al corte: saldo en libros + partidas del banco sin registrar - registros sin reflejar en el banco = saldo del extracto. */
@@ -209,7 +285,10 @@ class BankReconciler
             }
         }
 
-        $bankOnly = $first ? DB::table('bank_statement_lines')->where('bank_account_id', $bank->id)->whereNull('ledger_line_id')->where('date', '<=', $until)
+        $bankOnly = $first ? DB::table('bank_statement_lines')->where('bank_account_id', $bank->id)
+            ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('bank_statement_lines_matches as m')
+                ->whereColumn('m.bank_statement_line_id', 'bank_statement_lines.id')->whereNotNull('m.ledger_line_id'))
+            ->where('date', '<=', $until)
             ->orderBy('date')->get() : collect();
         $taken = $this->matchedLedgerIds($bank);
         $bookOnly = $first ? DB::table('ledger_lines')->where('company_id', $bank->company_id)->where('account_id', $bank->account_id)

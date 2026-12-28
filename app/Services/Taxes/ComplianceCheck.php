@@ -49,7 +49,9 @@ class ComplianceCheck
 
         $unreconciled = DB::table('bank_statement_lines')->join('bank_accounts', 'bank_accounts.id', '=', 'bank_statement_lines.bank_account_id')
             ->where('bank_statement_lines.company_id', $cid)->whereBetween('bank_statement_lines.date', [$from, $to])
-            ->whereNull('bank_statement_lines.ledger_line_id')->whereNull('bank_statement_lines.journal_entry_id')
+            ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('bank_statement_lines_matches as m')
+                ->whereColumn('m.bank_statement_line_id', 'bank_statement_lines.id')
+                ->where(fn ($matched) => $matched->whereNotNull('m.ledger_line_id')->orWhereNotNull('m.journal_entry_id')))
             ->groupBy('bank_accounts.name')->selectRaw('bank_accounts.name bank, count(*) n, sum(bank_statement_lines.amount) total')->get()->map(fn ($r) => (array) $r)->all();
         $statements = DB::table('bank_statements')->where('company_id', $cid)->where('period_to', '>=', $from)->where('period_from', '<=', $to)->count();
 
