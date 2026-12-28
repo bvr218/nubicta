@@ -2,10 +2,11 @@
 
 namespace App\Http\Controllers\Banks;
 
+use App\Exports\ArrayExport;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\DashboardController;
-use App\Exports\ArrayExport;
 use App\Models\BankAccount;
+use App\Services\Banks\BancolombiaStatementParser;
 use App\Services\Banks\BankPdfAiDiagnosticException;
 use App\Services\Banks\BankPdfStatementConverter;
 use App\Services\Banks\BankReconciler;
@@ -26,6 +27,7 @@ class ReconciliationController extends Controller
 
     public function index(Request $request): Response
     {
+        BankAccount::syncFromPaymentMethods(CurrentCompany::id());
         $banks = BankAccount::query()->where('active', true)->where('kind', '!=', 'caja')->with('account:id,code')->orderBy('id')->get();
         $bank = $banks->firstWhere('id', $request->integer('cuenta')) ?? $banks->first();
         $until = $request->input('corte') ?: ($bank ? (DB::table('bank_statement_lines')->where('bank_account_id', $bank->id)->max('date') ?? now()->toDateString()) : now()->toDateString());
@@ -40,11 +42,59 @@ class ReconciliationController extends Controller
         });
 
         $summary = $bank ? $this->reconciler->summary($bank, $until) : null;
+        $interbankSuggestions = $bank && $summary
+            ? $this->reconciler->interbankSuggestions($bank, $summary['bank_only'])
+            : [];
         $monthStart = substr($until, 0, 7).'-01';
-        $matched = $bank ? DB::table('bank_statement_lines as s')->leftJoin('ledger_lines as l', 'l.id', '=', 's.ledger_line_id')
-            ->where('s.bank_account_id', $bank->id)->whereNotNull('s.ledger_line_id')->whereBetween('s.date', [$monthStart, $until])
-            ->orderByDesc('s.date')->orderByDesc('s.id')->limit(300)
-            ->get(['s.id', 's.date', 's.description', 's.amount', 's.match_type', 'l.document', 'l.date as book_date', 'l.contact_name']) : collect();
+        $matched = collect();
+        if ($bank) {
+            $matchedIds = DB::table('bank_statement_lines as s')
+                ->where('s.bank_account_id', $bank->id)->whereBetween('s.date', [$monthStart, $until])
+                ->whereExists(fn ($query) => $query->selectRaw('1')->from('bank_statement_lines_matches as m')
+                    ->whereColumn('m.bank_statement_line_id', 's.id'))
+                ->orderByDesc('s.date')->orderByDesc('s.id')->limit(300)->pluck('s.id');
+            $matched = DB::table('bank_statement_lines_matches as m')
+                ->join('bank_statement_lines as s', 's.id', '=', 'm.bank_statement_line_id')
+                ->leftJoin('ledger_lines as l', 'l.id', '=', 'm.ledger_line_id')
+                ->whereIn('s.id', $matchedIds)
+                ->orderByDesc('s.date')->orderByDesc('s.id')
+                ->get(['s.id', 's.date', 's.description', 's.amount', 'm.match_type', 'm.match_group_id', 'l.document', 'l.date as book_date', 'l.contact_name'])
+                ->groupBy('id')->map(fn ($group) => [
+                    'id' => $group->first()->id,
+                    'match_group_id' => $group->first()->match_group_id,
+                    'date' => $group->first()->date,
+                    'description' => $group->first()->description,
+                    'amount' => (float) $group->first()->amount,
+                    'match_type' => $group->first()->match_type,
+                    'document' => $group->pluck('document')->filter()->unique()->implode(', '),
+                    'book_date' => $group->pluck('book_date')->filter()->unique()->implode(', '),
+                    'contact_name' => $group->pluck('contact_name')->filter()->unique()->implode(', '),
+                ])->values();
+            $ledgerOnlyGroupIds = DB::table('bank_statement_lines_matches as m')
+                ->join('ledger_lines as l', 'l.id', '=', 'm.ledger_line_id')
+                ->whereNull('m.bank_statement_line_id')->where('m.match_type', 'zero')
+                ->where('l.company_id', $bank->company_id)->where('l.account_id', $bank->account_id)
+                ->whereBetween('l.date', [$monthStart, $until])->orderByDesc('l.date')->limit(300)
+                ->pluck('m.match_group_id')->unique()->values();
+            $ledgerOnlyMatched = $ledgerOnlyGroupIds->isEmpty() ? collect() : DB::table('bank_statement_lines_matches as m')
+                ->join('ledger_lines as l', 'l.id', '=', 'm.ledger_line_id')
+                ->whereNull('m.bank_statement_line_id')->whereIn('m.match_group_id', $ledgerOnlyGroupIds)
+                ->where('l.company_id', $bank->company_id)->where('l.account_id', $bank->account_id)
+                ->orderByDesc('l.date')
+                ->get(['m.id as match_id', 'm.match_group_id', 'l.date', 'l.document', 'l.contact_name', 'l.debit', 'l.credit'])
+                ->groupBy('match_group_id')->map(fn ($group) => [
+                    'id' => $group->first()->match_id,
+                    'match_group_id' => $group->first()->match_group_id,
+                    'date' => '—',
+                    'description' => 'Movimientos contables conciliados por saldo cero',
+                    'amount' => round((float) $group->sum(fn ($line) => (float) $line->debit - (float) $line->credit), 2),
+                    'match_type' => 'zero',
+                    'document' => $group->pluck('document')->filter()->unique()->implode(', '),
+                    'book_date' => $group->pluck('date')->unique()->implode(', '),
+                    'contact_name' => $group->pluck('contact_name')->filter()->unique()->implode(', '),
+                ])->values();
+            $matched = $matched->merge($ledgerOnlyMatched)->values();
+        }
 
         return Inertia::render('Banks/Reconciliation', [
             'tabs' => DashboardController::tabs('bancos', 'Conciliación bancaria'),
@@ -56,18 +106,20 @@ class ReconciliationController extends Controller
                 ...collect($summary)->except('bank_only', 'book_only')->all(),
                 'bank_only' => $summary['bank_only']->map(fn ($l) => [
                     'id' => $l->id, 'date' => $l->date, 'description' => $l->description, 'reference' => trim(($l->reference ?? '').' '.($l->document ?? '')),
-                    'branch' => $l->branch, 'amount' => (float) $l->amount, 'suggest' => BankReconciler::suggest($l->description, (float) $l->amount),
+                    'branch' => $l->branch, 'amount' => (float) $l->amount,
+                    'suggest' => isset($interbankSuggestions[$l->id]) ? 'interbank' : BankReconciler::suggest($l->description, (float) $l->amount),
+                    'interbank' => $interbankSuggestions[$l->id] ?? null,
                 ])->values(),
                 'book_only' => $summary['book_only']->map(fn ($l) => [
                     'id' => $l->id, 'date' => $l->date, 'document' => $l->document, 'contact' => trim(($l->identification ?? '').' '.($l->contact_name ?? '')),
                     'amount' => round((float) $l->debit - (float) $l->credit, 2),
                 ])->values(),
             ] : null,
-            'matched' => $matched->map(fn ($m) => [...(array) $m, 'amount' => (float) $m->amount])->values(),
+            'matched' => $matched->map(fn ($m) => [...$m, 'amount' => (float) $m['amount']])->values(),
             'statements' => $bank ? DB::table('bank_statements')->where('bank_account_id', $bank->id)->orderByDesc('id')->limit(12)
                 ->get(['id', 'file_name', 'format', 'period_from', 'period_to', 'lines_count', 'opening_balance', 'closing_balance', 'ai_diagnostic_id', 'created_at'])
                 ->map(fn ($statement) => [
-                    ... (array) $statement,
+                    ...(array) $statement,
                     'ai_diagnostic_url' => $statement->ai_diagnostic_id
                         ? route('bancos.conciliacion.ai-diagnostics.download', ['diagnostic' => $statement->ai_diagnostic_id])
                         : null,
@@ -198,7 +250,7 @@ class ReconciliationController extends Controller
         abort_unless(is_string($tsv) && $tsv !== '', 404);
         $prefix = $this->diagnosticSourceFilePrefix(is_array($json) ? $json : []);
 
-        $lines = app(\App\Services\Banks\BancolombiaStatementParser::class)->parseText($tsv)['lines'];
+        $lines = app(BancolombiaStatementParser::class)->parseText($tsv)['lines'];
         $rows = array_map(fn ($line) => [
             $line['date'],
             $line['description'],
@@ -238,25 +290,48 @@ class ReconciliationController extends Controller
 
     public function match(Request $request): RedirectResponse
     {
-        $request->validate(['line_id' => ['required', 'integer'], 'ledger_line_id' => ['required', 'integer']]);
+        $request->validate([
+            'bank_line_ids' => ['present', 'array'],
+            'bank_line_ids.*' => ['required', 'integer', 'distinct', 'exists:bank_statement_lines,id'],
+            'ledger_line_ids' => ['present', 'array'],
+            'ledger_line_ids.*' => ['required', 'integer', 'distinct', 'exists:ledger_lines,id'],
+        ]);
 
-        return $this->run(fn () => $this->reconciler->match($request->integer('line_id'), $request->integer('ledger_line_id')), 'Movimiento conciliado.');
+        return $this->run(fn () => $this->reconciler->match($request->input('bank_line_ids'), $request->input('ledger_line_ids')), 'Movimientos conciliados.');
     }
 
     public function unmatch(Request $request): RedirectResponse
     {
-        return $this->run(fn () => $this->reconciler->unmatch($request->integer('line_id')), 'Se deshizo el cruce.');
+        $request->validate([
+            'line_id' => ['nullable', 'integer', 'required_without:match_group_id'],
+            'match_group_id' => ['nullable', 'uuid', 'required_without:line_id'],
+        ]);
+
+        return $this->run(
+            fn () => $this->reconciler->unmatch($request->filled('line_id') ? $request->integer('line_id') : null, $request->input('match_group_id')),
+            'Se deshizo el cruce.',
+        );
     }
 
     public function post(Request $request): RedirectResponse
     {
-        $request->validate(['line_id' => ['required', 'integer'], 'concept' => ['required', 'string']]);
+        $request->validate([
+            'line_id' => ['required', 'integer'],
+            'concept' => ['required', 'string'],
+            'account_id' => ['nullable', 'integer'],
+            'counterpart_line_id' => ['required_if:concept,interbank', 'prohibited_unless:concept,interbank', 'nullable', 'integer', 'exists:bank_statement_lines,id'],
+        ]);
+        $isInterbank = $request->input('concept') === 'interbank';
         $name = null;
-        $response = $this->run(function () use ($request, &$name) {
-            $name = $this->reconciler->post($request->integer('line_id'), $request->input('concept'), $request->integer('account_id') ?: null);
+        $response = $this->run(function () use ($request, &$name, $isInterbank) {
+            $name = $isInterbank
+                ? $this->reconciler->postInterbank($request->integer('line_id'), $request->integer('counterpart_line_id'), $request->integer('account_id') ?: null)
+                : $this->reconciler->post($request->integer('line_id'), $request->input('concept'), $request->integer('account_id') ?: null);
         }, '');
 
-        return $name ? back()->with('success', "Se contabilizó $name y quedó conciliado.") : $response;
+        return $name
+            ? back()->with('success', $isInterbank ? "Se contabilizó $name y quedaron conciliados ambos movimientos." : "Se contabilizó $name y quedó conciliado.")
+            : $response;
     }
 
     public function destroy(int $statement): RedirectResponse

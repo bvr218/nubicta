@@ -96,6 +96,9 @@ class DocumentReverser
         $adjustment = $doc instanceof PurchaseDocument && $doc->type === 'DS' && $doc->dian_status === 'Accepted';
         $this->guard($doc);
         DB::transaction(function () use ($doc) {
+            if ($doc instanceof JournalEntry) {
+                $this->removeJournalMatches($doc);
+            }
             $this->reverse($doc, 'Anulación');
             $doc->forceFill(['status' => 'annulled', 'annulled_at' => now(), 'annulled_by' => Auth::id()]
                 + (array_key_exists('balance', $doc->getAttributes()) ? ['balance' => 0] : []))->save();
@@ -169,12 +172,15 @@ class DocumentReverser
     public function prepareEdit(Model $doc): array
     {
         $this->guard($doc, true);
+        if ($doc instanceof JournalEntry) {
+            $this->removeJournalMatches($doc);
+        }
         $this->reverse($doc, 'Edición');
         $keep = [$doc->number, $doc->name];
         match (true) {
             $doc instanceof SalesDocument => $this->removeSale($doc),
             $doc instanceof PurchaseDocument => $this->deletePurchase($doc),
-            $doc instanceof JournalEntry => tap($doc->lines()->delete(), fn () => $doc->delete()),
+            $doc instanceof JournalEntry => $this->deleteJournalRecord($doc),
             $doc instanceof Receipt => $this->deleteReceipt($doc),
             default => throw ValidationException::withMessages(['items' => 'Este documento no se puede editar; anúlalo y créalo de nuevo.']),
         };
@@ -313,6 +319,7 @@ class DocumentReverser
             $this->guard($doc);
         }
         DB::transaction(function () use ($doc) {
+            $this->removeJournalMatches($doc);
             if ($doc->status !== 'annulled') {
                 $this->reverse($doc, 'Eliminación');
             }
@@ -338,13 +345,38 @@ class DocumentReverser
             $this->guard($doc);
         }
         DB::transaction(function () use ($doc) {
+            $this->removeJournalMatches($doc);
             if ($doc->status !== 'annulled') {
                 $this->reverse($doc, 'Eliminación');
             }
             \App\Models\AuditLog::record('deleted', $doc, $doc->only(['name', 'date', 'debit', 'credit', 'status']), []);
-            $doc->lines()->delete();
-            $doc->delete();
+            $this->deleteJournalRecord($doc);
         });
+    }
+
+    private function deleteJournalRecord(JournalEntry $doc): void
+    {
+        $this->removeJournalMatches($doc);
+        $doc->lines()->delete();
+        $doc->delete();
+    }
+
+    private function removeJournalMatches(JournalEntry $doc): void
+    {
+        $ledgerLineIds = DB::table('ledger_lines')->where('company_id', $doc->company_id)
+            ->where('document', $doc->name)->where('source', 'erp')->pluck('id');
+        $matches = DB::table('bank_statement_lines_matches')->where(function ($query) use ($doc, $ledgerLineIds) {
+            $query->where('journal_entry_id', $doc->id);
+            if ($ledgerLineIds->isNotEmpty()) {
+                $query->orWhereIn('ledger_line_id', $ledgerLineIds);
+            }
+        });
+        $groupIds = (clone $matches)->pluck('match_group_id')->filter()->unique();
+
+        if ($groupIds->isNotEmpty()) {
+            DB::table('bank_statement_lines_matches')->whereIn('match_group_id', $groupIds)->delete();
+        }
+        DB::table('bank_statement_lines_matches')->where('journal_entry_id', $doc->id)->delete();
     }
 
     /** Formulario del menu Crear con el que se edita el documento. */

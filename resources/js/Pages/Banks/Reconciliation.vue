@@ -18,30 +18,89 @@ const pdfInstructionsOpen = ref(false);
 const additionalInstructions = ref('');
 const renderingPdf = ref(false);
 const pdfRenderError = ref('');
-const picked = reactive({ bank: null, book: null });
-const concept = reactive(Object.fromEntries((props.summary?.bank_only ?? []).map((l) => [l.id, l.suggest])));
+const picked = reactive({ bank: [], book: [] });
+const listSearch = reactive({ bank: '', book: '' });
+const concept = reactive({});
 const accountFor = reactive({});
 const accountLabel = reactive({});
 const busy = ref(false);
-const s = props.summary;
+const s = computed(() => props.summary);
 
-const bankPick = computed(() => s?.bank_only.find((l) => l.id === picked.bank));
-const bookPick = computed(() => s?.book_only.find((l) => l.id === picked.book));
-const canMatch = computed(() => bankPick.value && bookPick.value && Math.abs(bankPick.value.amount - bookPick.value.amount) < 0.01);
-const sameAmount = (l) => bankPick.value && Math.abs(bankPick.value.amount - l.amount) < 0.01;
-const TYPES = { auto: 'Automático', manual: 'Manual', created: 'Contabilizado' };
+const searchText = (value) => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const filterRows = (rows, query, fields) => {
+    const term = searchText(query.trim());
+    return term ? rows.filter((row) => fields.some((field) => {
+        const value = row[field];
+        return [value, field === 'amount' ? money(value) : null].some((candidate) => searchText(candidate).includes(term));
+    })) : rows;
+};
+const bankOnly = computed(() => {
+    const rows = s.value?.bank_only ?? [];
+    const term = searchText(listSearch.bank.trim());
+    if (!term) return rows;
+    return rows.filter((row) => {
+        const conceptText = [
+            props.concepts.find((item) => item.key === concept[row.id])?.label,
+            row.interbank ? `Interbancario - ${row.interbank.bank_name}` : null,
+        ];
+        const selectedAccount = ['other', 'interbank'].includes(concept[row.id]) ? accountLabel[row.id] : null;
+        return [row.date, row.description, row.reference, row.branch, row.amount, money(row.amount), ...conceptText, selectedAccount, row.interbank?.bank_name]
+            .some((value) => searchText(value).includes(term));
+    });
+});
+const bookOnly = computed(() => filterRows(s.value?.book_only ?? [], listSearch.book, ['date', 'document', 'contact', 'amount']));
+const selectedBank = computed(() => (s.value?.bank_only ?? []).filter((l) => picked.bank.includes(l.id)));
+const selectedBook = computed(() => (s.value?.book_only ?? []).filter((l) => picked.book.includes(l.id)));
+const matchDifference = computed(() => Math.round((selectedBank.value.reduce((total, l) => total + l.amount, 0) - selectedBook.value.reduce((total, l) => total + l.amount, 0)) * 100) / 100);
+const canMatch = computed(() => (selectedBank.value.length > 0 || selectedBook.value.length > 0) && matchDifference.value === 0);
+const sameAmount = (l) => selectedBank.value.some((bankLine) => Math.abs(bankLine.amount - l.amount) < 0.01);
+const allVisibleSelected = (rows, selected) => rows.length > 0 && rows.every((row) => selected.includes(row.id));
+const toggleVisible = (list, rows, checked) => {
+    const visibleIds = rows.map((row) => row.id);
+    picked[list] = checked
+        ? [...new Set([...picked[list], ...visibleIds])]
+        : picked[list].filter((id) => !visibleIds.includes(id));
+};
+const updatePostingConcept = (line, selectedConcept) => {
+    if (selectedConcept === 'interbank' && line.interbank) {
+        accountFor[line.id] = line.interbank.account_id;
+        accountLabel[line.id] = line.interbank.account_label;
+    } else if (selectedConcept === 'other') {
+        accountFor[line.id] = null;
+        accountLabel[line.id] = '';
+    }
+};
+const TYPES = { auto: 'Automático', manual: 'Manual', created: 'Contabilizado', zero: 'Saldo cero' };
 
 const consult = () => router.get('/bancos/conciliacion', { cuenta: filters.cuenta, corte: filters.corte }, { preserveState: false });
 const opts = { preserveScroll: true, onStart: () => (busy.value = true), onFinish: () => (busy.value = false) };
 const auto = () => router.post('/bancos/conciliacion/auto', { bank_account_id: props.bank }, opts);
-const match = () => router.post('/bancos/conciliacion/cruzar', { line_id: picked.bank, ledger_line_id: picked.book }, opts);
-const unmatch = (id) => router.post('/bancos/conciliacion/descruzar', { line_id: id }, opts);
-const post = (l) => router.post('/bancos/conciliacion/contabilizar', { line_id: l.id, concept: concept[l.id], account_id: accountFor[l.id] ?? null }, opts);
+const match = () => router.post('/bancos/conciliacion/cruzar', { bank_line_ids: picked.bank, ledger_line_ids: picked.book }, {
+    ...opts,
+    onSuccess: () => { picked.bank = []; picked.book = []; },
+});
+const unmatch = (line) => router.post('/bancos/conciliacion/descruzar', { line_id: line.id, match_group_id: line.match_group_id }, opts);
+const post = (l) => router.post('/bancos/conciliacion/contabilizar', {
+    line_id: l.id,
+    concept: concept[l.id],
+    account_id: accountFor[l.id] ?? null,
+    counterpart_line_id: concept[l.id] === 'interbank' ? l.interbank?.id : null,
+}, opts);
 const removeStatement = async (st) => (await confirmDialog(`¿Eliminar la importación ${st.file_name}?`)) && router.delete(`/bancos/conciliacion/extracto/${st.id}`, { ...opts, onSuccess: consult });
 const isPdfUpload = computed(() => /\.pdf$/i.test(upload.file?.name ?? upload.file_name ?? ''));
 const fileError = computed(() => upload.errors.file || upload.errors.pages || Object.entries(upload.errors).find(([key]) => key.startsWith('pages.'))?.[1] || errors.value.file);
 const diagnosticUrl = computed(() => upload.errors.ai_diagnostic || errors.value.ai_diagnostic);
 watch(() => props.bank, (bank) => { upload.bank_account_id = bank; });
+watch(() => filters.cuenta, consult);
+watch(() => props.summary?.bank_only, (rows) => {
+    for (const line of rows ?? []) {
+        concept[line.id] = line.suggest;
+        if (line.interbank) {
+            accountFor[line.id] = line.interbank.account_id;
+            accountLabel[line.id] = line.interbank.account_label;
+        }
+    }
+}, { immediate: true });
 const onFileChange = (event) => {
     upload.file = event.target.files?.[0] ?? null;
     upload.file_name = '';
@@ -122,8 +181,6 @@ const submitUpload = () => {
         </form>
     </section>
 
-    <div v-if="errors.line" class="mt-[14px] rounded-[2px] border border-[#e57373] bg-[#fdecea] px-4 py-2 text-[12px] text-[#c62828]">{{ errors.line }}</div>
-
     <div v-if="pdfInstructionsOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4" @click.self="!upload.processing && !renderingPdf && (pdfInstructionsOpen = false)">
         <section class="s-card w-full max-w-[560px] p-5" role="dialog" aria-modal="true" aria-labelledby="pdf-instructions-title">
             <h2 id="pdf-instructions-title" class="text-[18px] font-semibold text-ink">Instrucciones IA adicionales para este banco</h2>
@@ -173,32 +230,47 @@ const submitUpload = () => {
 
     <div v-if="s" class="mt-[14px] grid gap-[14px] xl:grid-cols-2 [&>*]:min-w-0">
         <section class="s-card">
-            <div class="flex items-center justify-between px-4 pt-3">
-                <h3 class="text-[13px] font-bold">En el extracto y no en libros ({{ s.bank_only.length }})</h3>
-                <button type="button" class="s-btn s-btn-primary h-[28px]" :disabled="!canMatch || busy" @click="match"><Icon icon="link" /> Cruzar seleccionados</button>
+            <div class="flex flex-wrap items-center justify-between gap-2 px-4 pt-3">
+                <h3 class="text-[13px] font-bold">En el extracto y no en libros ({{ bankOnly.length }})</h3>
+                <div class="flex flex-wrap items-center justify-end gap-2">
+                    <span v-if="selectedBank.length || selectedBook.length" class="text-[11px]" :class="matchDifference === 0 ? 'text-[#2e7d32]' : 'text-[#c62828]'" role="status">
+                        Diferencia: {{ money(matchDifference) }}
+                    </span>
+                    <button type="button" class="s-btn s-btn-primary h-[28px]" :disabled="!canMatch || busy" @click="match"><Icon icon="link" /> {{ selectedBank.length && selectedBook.length ? 'Cruzar seleccionados' : 'Conciliar saldo cero' }} ({{ picked.bank.length }} + {{ picked.book.length }})</button>
+                </div>
             </div>
-            <p class="px-4 text-[11px] text-muted">Selecciona una partida aquí y su registro contable a la derecha para cruzarlos, o contabilízala (4x1000, cuota de manejo, intereses...).</p>
+            <p class="px-4 text-[11px] text-muted">Selecciona partidas de ambas listas con valores iguales o movimientos de un solo lado cuyo total sea cero. También puedes contabilizar una partida (4x1000, cuota de manejo, intereses...).</p>
+            <label class="relative mx-4 mb-3 mt-2 block max-w-[360px]">
+                <span class="sr-only">Filtrar movimientos del extracto</span>
+                <Icon icon="magnifying-glass" class="absolute left-3 top-[10px] text-muted" />
+                <input v-model="listSearch.bank" class="s-input h-[32px] pl-9 pr-9" placeholder="Filtrar por cualquier columna" />
+                <button v-if="listSearch.bank" type="button" class="absolute right-2 top-[7px] text-muted" aria-label="Limpiar filtro del extracto" @click="listSearch.bank = ''"><Icon icon="xmark" /></button>
+            </label>
             <div class="max-h-[560px] overflow-y-auto">
                 <div class="s-table-wrap">
                     <table class="s-table">
-                        <thead><tr><th></th><th>Fecha</th><th>Descripción</th><th class="text-right">Valor</th><th>Contabilizar como</th><th></th></tr></thead>
+                        <thead><tr>
+                            <th><input type="checkbox" :checked="allVisibleSelected(bankOnly, picked.bank)" aria-label="Seleccionar o deseleccionar todos los movimientos visibles del extracto" @change="toggleVisible('bank', bankOnly, $event.target.checked)" /></th>
+                            <th>Fecha</th><th>Descripción</th><th class="text-right">Valor</th><th>Contabilizar como</th><th></th>
+                        </tr></thead>
                         <tbody>
-                            <tr v-for="l in s.bank_only" :key="l.id" :class="picked.bank === l.id && 'bg-[#e0f2fe]'">
-                                <td><input v-model="picked.bank" type="radio" :value="l.id" /></td>
+                            <tr v-for="l in bankOnly" :key="l.id" :class="picked.bank.includes(l.id) && 'bg-[#e0f2fe]'">
+                                <td><input v-model="picked.bank" type="checkbox" :value="l.id" :aria-label="`Seleccionar movimiento del extracto ${l.date} ${l.description}`" /></td>
                                 <td class="whitespace-nowrap">{{ l.date }}</td>
                                 <td class="max-w-[220px]"><div class="truncate" :title="l.description">{{ l.description }}</div><div class="text-[10.5px] text-muted">{{ l.reference }} {{ l.branch }}</div></td>
                                 <td class="whitespace-nowrap text-right" :class="l.amount < 0 && 'text-[#c62828]'">{{ money(l.amount) }}</td>
                                 <td>
-                                    <select v-model="concept[l.id]" class="s-input h-[26px] w-[150px] text-[11px]">
+                                    <select v-model="concept[l.id]" class="s-input h-[26px] w-[150px] text-[11px]" @change="updatePostingConcept(l, $event.target.value)">
                                         <option v-for="c in concepts" :key="c.key" :value="c.key">{{ c.label }}</option>
+                                        <option v-if="l.interbank" value="interbank">Interbancario - {{ l.interbank.bank_name }}</option>
                                     </select>
-                                    <div v-if="concept[l.id] === 'other'" class="mt-1 w-[180px] text-[11px]">
+                                    <div v-if="concept[l.id] === 'other' || concept[l.id] === 'interbank'" class="mt-1 w-[180px] text-[11px]">
                                         <AccountPicker v-model="accountFor[l.id]" v-model:label="accountLabel[l.id]" />
                                     </div>
                                 </td>
-                                <td><button type="button" class="s-btn s-btn-outline h-[26px] px-2 text-[11px]" :disabled="busy" @click="post(l)">Contabilizar</button></td>
+                                <td><button type="button" class="s-btn s-btn-outline h-[26px] px-2 text-[11px]" :disabled="busy || (concept[l.id] === 'interbank' && !accountFor[l.id])" @click="post(l)">Contabilizar</button></td>
                             </tr>
-                            <tr v-if="!s.bank_only.length"><td colspan="6" class="py-4 text-center text-muted">Todo el extracto está conciliado.</td></tr>
+                            <tr v-if="!bankOnly.length"><td colspan="6" class="py-4 text-center text-muted">{{ listSearch.bank.trim() ? 'No se encontraron movimientos que coincidan.' : 'Todo el extracto está conciliado.' }}</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -206,21 +278,30 @@ const submitUpload = () => {
         </section>
 
         <section class="s-card">
-            <h3 class="px-4 pt-3 text-[13px] font-bold">En libros y no en el extracto ({{ s.book_only.length }})</h3>
-            <p class="px-4 text-[11px] text-muted">Cheques o pagos aún no cobrados y consignaciones en tránsito. Se resaltan los que tienen el mismo valor de la partida seleccionada.</p>
+            <h3 class="px-4 pt-3 text-[13px] font-bold">En libros y no en el extracto ({{ bookOnly.length }})</h3>
+            <p class="px-4 text-[11px] text-muted">Cheques o pagos aún no cobrados y consignaciones en tránsito. Se resaltan los que tienen el mismo valor que alguna partida seleccionada.</p>
+            <label class="relative mx-4 mb-3 mt-2 block max-w-[360px]">
+                <span class="sr-only">Filtrar movimientos de libros</span>
+                <Icon icon="magnifying-glass" class="absolute left-3 top-[10px] text-muted" />
+                <input v-model="listSearch.book" class="s-input h-[32px] pl-9 pr-9" placeholder="Filtrar por cualquier columna" />
+                <button v-if="listSearch.book" type="button" class="absolute right-2 top-[7px] text-muted" aria-label="Limpiar filtro de libros" @click="listSearch.book = ''"><Icon icon="xmark" /></button>
+            </label>
             <div class="max-h-[560px] overflow-y-auto">
                 <div class="s-table-wrap">
                     <table class="s-table">
-                        <thead><tr><th></th><th>Fecha</th><th>Comprobante</th><th>Tercero</th><th class="text-right">Valor</th></tr></thead>
+                        <thead><tr>
+                            <th><input type="checkbox" :checked="allVisibleSelected(bookOnly, picked.book)" aria-label="Seleccionar o deseleccionar todos los movimientos visibles de libros" @change="toggleVisible('book', bookOnly, $event.target.checked)" /></th>
+                            <th>Fecha</th><th>Comprobante</th><th>Tercero</th><th class="text-right">Valor</th>
+                        </tr></thead>
                         <tbody>
-                            <tr v-for="l in s.book_only" :key="l.id" :class="[picked.book === l.id && 'bg-[#e0f2fe]', sameAmount(l) && picked.book !== l.id && 'bg-[#fff8e1]']">
-                                <td><input v-model="picked.book" type="radio" :value="l.id" /></td>
+                            <tr v-for="l in bookOnly" :key="l.id" :class="[picked.book.includes(l.id) && 'bg-[#e0f2fe]', sameAmount(l) && !picked.book.includes(l.id) && 'bg-[#fff8e1]']">
+                                <td><input v-model="picked.book" type="checkbox" :value="l.id" :aria-label="`Seleccionar movimiento de libros ${l.date} ${l.document}`" /></td>
                                 <td class="whitespace-nowrap">{{ l.date }}</td>
                                 <td class="whitespace-nowrap">{{ l.document }}</td>
                                 <td class="max-w-[200px] truncate" :title="l.contact">{{ l.contact }}</td>
                                 <td class="whitespace-nowrap text-right" :class="l.amount < 0 && 'text-[#c62828]'">{{ money(l.amount) }}</td>
                             </tr>
-                            <tr v-if="!s.book_only.length"><td colspan="5" class="py-4 text-center text-muted">No hay registros pendientes.</td></tr>
+                            <tr v-if="!bookOnly.length"><td colspan="5" class="py-4 text-center text-muted">{{ listSearch.book.trim() ? 'No se encontraron registros que coincidan.' : 'No hay registros pendientes.' }}</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -234,10 +315,10 @@ const submitUpload = () => {
             <table class="s-table">
                 <thead><tr><th>Fecha extracto</th><th>Descripción</th><th class="text-right">Valor</th><th>Comprobante</th><th>Fecha libros</th><th>Tipo</th><th></th></tr></thead>
                 <tbody>
-                    <tr v-for="m in matched" :key="m.id">
+                    <tr v-for="m in matched" :key="m.match_group_id + '-' + m.id">
                         <td class="whitespace-nowrap">{{ m.date }}</td><td class="max-w-[260px] truncate">{{ m.description }}</td>
                         <td class="text-right">{{ money(m.amount) }}</td><td>{{ m.document }}</td><td>{{ m.book_date }}</td><td>{{ TYPES[m.match_type] ?? m.match_type }}</td>
-                        <td><button type="button" class="s-btn-link text-[11px]" @click="unmatch(m.id)"><Icon icon="link-slash" /> Deshacer</button></td>
+                        <td><button type="button" class="s-btn-link text-[11px]" @click="unmatch(m)"><Icon icon="link-slash" /> Deshacer</button></td>
                     </tr>
                 </tbody>
             </table>

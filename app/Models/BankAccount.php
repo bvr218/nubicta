@@ -28,10 +28,15 @@ class BankAccount extends Model
     {
         $accounts = \Illuminate\Support\Facades\DB::table('payment_methods as p')->join('accounts as a', 'a.id', '=', 'p.account_id')
             ->where('p.company_id', $companyId)->where('p.active', true)->where('a.category', 'Caja - Bancos')
-            ->distinct()->get(['a.id', 'a.code', 'a.name']);
+            ->select('a.id', 'a.code', 'a.name')
+            ->selectRaw("MAX(NULLIF(TRIM(p.bank_nit), '')) as bank_nit")
+            ->groupBy('a.id', 'a.code', 'a.name')->get();
         foreach ($accounts as $a) {
             $bank = static::withoutGlobalScopes()->firstOrNew(['company_id' => $companyId, 'account_id' => $a->id]);
-            $bank->fill(['name' => $a->name, 'active' => true, 'kind' => $bank->kind ?? (str_starts_with($a->code, '1105') ? 'caja' : 'banco')]);
+            $bank->fill([
+                'name' => $a->name, 'bank_nit' => $a->bank_nit, 'active' => true,
+                'kind' => $bank->kind ?? (str_starts_with($a->code, '1105') ? 'caja' : 'banco'),
+            ]);
             if ($bank->isDirty()) {
                 $bank->save();
             }
