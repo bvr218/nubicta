@@ -96,7 +96,7 @@ class DocumentFormController extends Controller
             'item_taxes' => true, 'payments' => true, 'credit_toggle' => true, 'observations' => true, 'buttons' => ['Guardar'],
         ],
         'compras/notas-debito/crear' => [
-            'page' => 'Trade', 'perm' => 'compras.crear', 'title' => 'Nueva nota débito / Nota de ajuste Documento Soporte', 'doc' => 'NA', 'party' => 'proveedor',
+            'page' => 'Trade', 'perm' => 'compras.crear', 'title' => 'Nueva nota débito de proveedor', 'doc' => 'ND', 'party' => 'proveedor',
             'purchase' => true, 'related' => 'compras', 'related_label' => 'No. de compra / Doc. Soporte', 'supplier_number_readonly' => true,
             'checks' => ['IVA / Impoconsumo incluido', 'Incluye otros Impuestos cargo', 'Proveedor por item'], 'item_type' => true, 'item_taxes' => true,
             'payments' => true, 'observations' => true, 'buttons' => ['Guardar'],
@@ -339,10 +339,6 @@ class DocumentFormController extends Controller
             $data['supplier_prefix'] = $initial['supplier_prefix'];
             $data['supplier_number'] = $initial['supplier_number'];
             $data['related_id'] = $initial['related_id'] ?? null;
-            if (in_array($inbox->document_class, ['NC', 'ND', 'NA'], true)) {
-                $data['credit'] = true;
-                $data['payments'] = [];
-            }
         }
         try {
             $doc = match ($form['page']) {
