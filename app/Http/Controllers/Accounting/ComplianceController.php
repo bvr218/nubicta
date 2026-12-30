@@ -4,16 +4,21 @@ namespace App\Http\Controllers\Accounting;
 
 use App\Http\Controllers\Controller;
 use App\Models\Company;
+use App\Models\JournalEntry;
+use App\Models\Receipt;
 use App\Models\TaxDeadline;
 use App\Services\Accounting\FinanceReports;
 use App\Services\Sales\CollectionAutomation;
 use App\Services\Taxes\ComplianceCheck;
 use App\Services\Taxes\TaxCalendar;
 use App\Support\CurrentCompany;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -28,14 +33,13 @@ class ComplianceController extends Controller
         }
         [$from, $to] = $this->period($request);
         $today = now()->startOfDay();
-        $deadlines = TaxDeadline::query()
-            ->where(fn ($q) => $q->where('due_date', '>=', $today->copy()->subDays(45))->orWhere('status', 'pendiente'))
-            ->where('due_date', '<=', $today->copy()->addMonths((int) $request->input('meses', 4)))
-            ->orderBy('due_date')->orderBy('id')->get()->map(fn (TaxDeadline $d) => $this->row($d, $today))->values();
+        $deadlines = TaxDeadline::query()->orderBy('due_date')->orderBy('id')->get()->map(fn (TaxDeadline $d) => $this->row($d, $today))->values();
         $flow = $finance->cashFlow(8);
 
         return Inertia::render('Accounting/Compliance', [
             'deadlines' => $deadlines,
+            'today' => $today->toDateString(),
+            'excludedDocuments' => $this->excludedDocuments(),
             'check' => $check->period($from, $to),
             'flow' => $flow,
             'filters' => ['desde' => $from, 'hasta' => $to, 'meses' => (int) $request->input('meses', 4)],
@@ -45,6 +49,78 @@ class ComplianceController extends Controller
             'statuses' => TaxDeadline::STATUSES,
             'canEdit' => $request->user()->can('contabilidad.editar'),
         ]);
+    }
+
+    public function searchDocuments(Request $request): JsonResponse
+    {
+        $data = $request->validate(['q' => ['nullable', 'string', 'max:40']]);
+        $term = trim($data['q'] ?? '');
+        if ($term === '') {
+            return response()->json([]);
+        }
+
+        $journals = JournalEntry::query()->where('company_id', CurrentCompany::id())->where('status', '!=', 'annulled')->where('name', 'like', "%$term%")
+            ->orderByDesc('date')->limit(20)->get(['id', 'name', 'date'])
+            ->map(fn (JournalEntry $d) => ['id' => $d->id, 'kind' => 'journal', 'name' => $d->name, 'date' => $d->date->toDateString(), 'type' => 'Comprobante contable']);
+        $receipts = Receipt::query()->where('company_id', CurrentCompany::id())->where('type', 'RP')->where('status', '!=', 'annulled')->where('name', 'like', "%$term%")
+            ->orderByDesc('date')->limit(20)->get(['id', 'name', 'date'])
+            ->map(fn (Receipt $d) => ['id' => $d->id, 'kind' => 'receipt', 'name' => $d->name, 'date' => $d->date->toDateString(), 'type' => 'Recibo de pago']);
+
+        return response()->json($journals->concat($receipts)->sortByDesc('date')->values());
+    }
+
+    public function excludeDocument(Request $request): RedirectResponse
+    {
+        $data = $request->validate(['kind' => ['required', Rule::in(['journal', 'receipt'])], 'id' => ['required', 'integer']]);
+        $document = $data['kind'] === 'journal'
+            ? JournalEntry::query()->where('company_id', CurrentCompany::id())->where('status', '!=', 'annulled')->findOrFail($data['id'])
+            : Receipt::query()->where('company_id', CurrentCompany::id())->where('type', 'RP')->where('status', '!=', 'annulled')->findOrFail($data['id']);
+        $cid = CurrentCompany::id();
+        if (DB::table('compliance_excluded_documents')->where('company_id', $cid)->where('document', $document->name)->exists()) {
+            throw ValidationException::withMessages(['document' => 'El comprobante ya está excluido.']);
+        }
+        DB::table('compliance_excluded_documents')->insert([
+            'company_id' => $cid, 'document' => $document->name, 'kind' => $data['kind'],
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        return back()->with('success', 'Comprobante excluido del cuadre.');
+    }
+
+    public function includeDocument(int $id): RedirectResponse
+    {
+        $deleted = DB::table('compliance_excluded_documents')->where('company_id', CurrentCompany::id())->where('id', $id)->delete();
+        abort_unless($deleted, 404);
+
+        return back()->with('success', 'Comprobante incluido nuevamente en el cuadre.');
+    }
+
+    private function excludedDocuments(): array
+    {
+        $cid = CurrentCompany::id();
+        $excluded = DB::table('compliance_excluded_documents')->where('company_id', $cid)->orderBy('id')->get();
+        $journals = JournalEntry::query()->where('company_id', $cid)->whereIn('name', $excluded->where('kind', 'journal')->pluck('document'))->get()->keyBy('name');
+        $receipts = Receipt::query()->where('company_id', $cid)->whereIn('name', $excluded->where('kind', 'receipt')->pluck('document'))->get()->keyBy('name');
+        $typeIds = $journals->concat($receipts)->pluck('document_type_id')->filter()->unique();
+        $types = DB::table('document_types')->where('company_id', $cid)->whereIn('id', $typeIds)->pluck('name', 'id');
+        $totals = DB::table('ledger_lines')->where('company_id', $cid)->whereIn('document', $excluded->pluck('document'))
+            ->groupBy('document')->selectRaw('document, sum(debit) debit, sum(credit) credit')->get()->keyBy('document');
+
+        return $excluded->map(function ($excluded) use ($journals, $receipts, $types, $totals) {
+            $document = $excluded->kind === 'journal' ? $journals->get($excluded->document) : $receipts->get($excluded->document);
+            $total = $totals->get($excluded->document);
+            $type = $excluded->kind === 'journal' ? 'Comprobante contable' : 'Recibo de pago';
+            $typeName = $types->get($document?->document_type_id);
+            $debit = $total?->debit ?? ($document instanceof JournalEntry ? $document->debit : $document?->total);
+            $credit = $total?->credit ?? ($document instanceof JournalEntry ? $document->credit : $document?->total);
+
+            return [
+                'id' => $excluded->id, 'name' => $excluded->document,
+                'date' => $document?->date?->toDateString(), 'type' => $typeName ? "$type · $typeName" : $type,
+                'observations' => $document?->observations, 'debit' => $debit === null ? null : (float) $debit, 'credit' => $credit === null ? null : (float) $credit,
+                'annulled' => ! $document || $document->status === 'annulled',
+            ];
+        })->all();
     }
 
     public function generate(TaxCalendar $calendar): RedirectResponse
