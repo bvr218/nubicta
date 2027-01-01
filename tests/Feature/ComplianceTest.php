@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Models\Company;
 use App\Models\Contact;
+use App\Models\JournalEntry;
+use App\Models\Receipt;
 use App\Models\SalesDocument;
 use App\Models\TaxDeadline;
 use App\Models\User;
@@ -155,6 +157,57 @@ class ComplianceTest extends TestCase
         $this->assertEquals(152000, $r['rows'][2]['documents']);
         $this->assertEquals(152000, $r['rows'][2]['ledger']);
         $this->assertTrue($r['rows'][2]['ok']);
+    }
+
+    public function test_excluded_journal_and_payment_only_affect_the_period_check_and_can_be_restored(): void
+    {
+        $this->seed(RolesSeeder::class);
+        $user = User::factory()->create(['company_id' => $this->company->id]);
+        $user->assignRole('Contador');
+        $contact = $this->contact('800000005', 'DIAN');
+        $journal = JournalEntry::create(['company_id' => $this->company->id, 'name' => 'CC-6-10', 'date' => '2026-03-30', 'observations' => 'Saldo a favor', 'debit' => 19000, 'credit' => 19000, 'status' => 'posted']);
+        $receipt = Receipt::create(['company_id' => $this->company->id, 'type' => 'RP', 'number' => 20, 'name' => 'RP-1-20', 'date' => '2026-04-15', 'contact_id' => $contact->id, 'total' => 7000, 'observations' => 'Pago IVA', 'status' => 'issued']);
+        $this->ledger('2026-03-30', '240805', 0, 19000, $contact->id, $journal->name);
+        $this->ledger('2026-03-30', '413524', 0, 5000, $contact->id, $journal->name);
+        $this->ledger('2026-04-15', '24089001', 7000, 0, $contact->id, $receipt->name);
+        $this->ledger('2026-04-15', '111005', 0, 7000, $contact->id, $receipt->name);
+        $check = app(ComplianceCheck::class);
+        $before = $check->period('2026-03-01', '2026-04-30');
+        $this->assertEquals([5000, 19000, 7000], array_column(array_slice($before['rows'], 0, 3), 'ledger'));
+
+        $this->actingAs($user)->getJson('/contabilidad/cumplimiento/buscar-comprobantes?q=20')
+            ->assertOk()->assertJsonFragment(['name' => 'RP-1-20', 'kind' => 'receipt']);
+        $this->actingAs($user)->post('/contabilidad/cumplimiento/excluidos', ['kind' => 'journal', 'id' => $journal->id])->assertRedirect();
+        $this->actingAs($user)->post('/contabilidad/cumplimiento/excluidos', ['kind' => 'receipt', 'id' => $receipt->id])->assertRedirect();
+        $this->actingAs($user)->post('/contabilidad/cumplimiento/excluidos', ['kind' => 'journal', 'id' => $journal->id])->assertSessionHasErrors('document');
+
+        $after = $check->period('2026-03-01', '2026-04-30');
+        $this->assertEquals([0, 0, 0], array_column(array_slice($after['rows'], 0, 3), 'ledger'));
+        $this->assertDatabaseCount('ledger_lines', 4);
+        $this->actingAs($user)->get('/contabilidad/cumplimiento?desde=2026-03-01&hasta=2026-04-30')->assertOk()
+            ->assertInertia(fn ($p) => $p->has('excludedDocuments', 2)->where('excludedDocuments.0.name', 'CC-6-10')
+                ->where('excludedDocuments.0.observations', 'Saldo a favor')->where('excludedDocuments.1.name', 'RP-1-20')
+                ->where('excludedDocuments.1.debit', 7000)->where('excludedDocuments.1.credit', 7000));
+
+        $id = DB::table('compliance_excluded_documents')->where('document', $receipt->name)->value('id');
+        $this->actingAs($user)->delete("/contabilidad/cumplimiento/excluidos/$id")->assertRedirect();
+        $this->assertEquals(7000, $check->period('2026-04-01', '2026-04-30')['rows'][2]['ledger']);
+    }
+
+    public function test_exclusions_are_scoped_to_the_current_company(): void
+    {
+        $this->seed(RolesSeeder::class);
+        $user = User::factory()->create(['company_id' => $this->company->id]);
+        $user->assignRole('Contador');
+        $other = Company::create(['nit' => '900123457', 'dv' => '1', 'business_name' => 'Otra Empresa SAS', 'municipality_code' => '73001', 'department_code' => '73']);
+        $entry = JournalEntry::withoutGlobalScopes()->create(['company_id' => $other->id, 'name' => 'CC-6-99', 'date' => '2026-03-30', 'status' => 'posted']);
+        $id = DB::table('compliance_excluded_documents')->insertGetId(['company_id' => $other->id, 'document' => $entry->name, 'kind' => 'journal']);
+        $this->ledger('2026-03-30', '240805', 0, 9000, null, $entry->name);
+
+        $this->actingAs($user)->getJson('/contabilidad/cumplimiento/buscar-comprobantes?q=99')->assertOk()->assertExactJson([]);
+        $this->actingAs($user)->post('/contabilidad/cumplimiento/excluidos', ['kind' => 'journal', 'id' => $entry->id])->assertNotFound();
+        $this->actingAs($user)->delete("/contabilidad/cumplimiento/excluidos/$id")->assertNotFound();
+        $this->assertEquals(9000, app(ComplianceCheck::class)->period('2026-03-01', '2026-03-31')['rows'][1]['ledger']);
     }
 
     public function test_exogenous_1010_partners_and_margin_report(): void
